@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline Alexa regression tests for stage 5B + generic host inventory."""
 import importlib.util, io, json, os, sys, types
+from decimal import Decimal
 from unittest.mock import patch
 os.environ['HERMES_URL']='https://alexa.example.test/v1/chat/completions'
 os.environ['NEXUS_JOBS_URL']='https://nexus-jobs.example.test'
@@ -10,7 +11,12 @@ DATA={}
 CREATED=[]
 class Table:
     def get_item(self,Key):return {'Item':DATA[Key['userId']]} if Key['userId'] in DATA else {}
-    def put_item(self,Item):DATA[Item['userId']]=Item
+    def put_item(self,Item):
+        # Real boto3 DynamoDB resource deserialises Number as Decimal.
+        stored=dict(Item)
+        if type(stored.get('ttl')) is int:
+            stored['ttl']=Decimal(stored['ttl'])
+        DATA[stored['userId']]=stored
     def delete_item(self,Key,ReturnValues=None):
         item=DATA.pop(Key['userId'],None)
         return {'Attributes':item} if ReturnValues=='ALL_OLD' and item is not None else {}
@@ -164,12 +170,13 @@ with patch.object(lam.urllib.request,'urlopen',side_effect=urlopen):
     assert 'current memory waiting' in ask('AMAZON.YesIntent',session_id='another-session')
     assert not CREATED
     assert 'I heard:' in ask('SaveMemoryIntent',fact)
+    assert isinstance(DATA['nexus-pending-memory:same-user']['ttl'], Decimal)
     assert 'Saved that fact' in ask('AMAZON.YesIntent')
     assert len(CREATED)==1 and CREATED[0]['content']=='Jellyfin now runs on Blackwall'
     assert 'current memory waiting' in ask('AMAZON.YesIntent')
     assert len(CREATED)==1
     assert 'I heard:' in ask('SaveMemoryIntent',fact)
-    DATA['nexus-pending-memory:same-user']['ttl']=1
+    DATA['nexus-pending-memory:same-user']['ttl']=Decimal(1)
     assert 'current memory waiting' in ask('AMAZON.YesIntent')
     assert len(CREATED)==1
     lam.ENGRAM_WRITE_ENABLED=False
