@@ -92,5 +92,12 @@ with patch.object(lam.urllib.request,'urlopen',side_effect=urlopen):
     lam.NEXUS_JOBS_URL='http://insecure.example.test'
     assert "couldn&#x27;t start" in ask('StartHomelabJobIntent')
     print('PASS insecure job endpoint rejected')
+# The sample en-GB model includes distinct carrier phrases for Alexa's open-ended memory slot.
+with open(os.path.join(os.path.dirname(__file__), '..', 'alexa', 'interaction-model', 'en-GB.example.json'), encoding='utf-8') as model_file:
+    interaction=json.load(model_file)['interactionModel']['languageModel']
+recall=next(item for item in interaction['intents'] if item['name']=='RecallMemoryIntent')
+assert {'what do you remember about {topic}', 'search my memories for {topic}',
+        'find my memories about {topic}', 'look up in engram {topic}'} <= set(recall['samples'])
+print('PASS en-GB memory intent has alternative carrier phrases')
 print('LAMBDA_V12_OK')
 print('NEXUS_V14_PREVIEW_OK')
