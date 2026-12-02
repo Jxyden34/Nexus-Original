@@ -1,11 +1,13 @@
-# Nexus privacy policy (DRAFT, not ready for public publication)
+# Nexus privacy policy template (DRAFT)
 
 **Operator:** [OPERATOR NAME] | **Contact:** [CONTACT EMAIL] | **Last reviewed:** [DATE]
 
-Nexus is an Alexa AI voice skill. Alexa processes voice input and sends transcribed text and technical identifiers to AWS Lambda. Lambda forwards selected requests through Cloudflare Access to developer-operated Hermes and Nexus services. Local models generate conversational answers. In v1.2, approved job intents can request read-only status from the operator's own four named servers.
+Nexus is an AI voice assistant that connects Alexa with an operator-managed conversational AI and a restricted infrastructure monitoring service. Alexa and AWS process voice requests and identifiers; Cloudflare carries authenticated requests to the operator's configured services. A local or privately hosted model may generate text responses.
 
-Nexus stores limited recent conversation history and the last job reference in DynamoDB in the selected AWS region; recent dialogue is configured to expire after approximately ten minutes, but DynamoDB TTL deletion is asynchronous. Completed jobs and monitoring results may persist in the locally hosted SQLite queue. AWS CloudWatch, Cloudflare, and host services can also hold technical logs. The operator must assess and specify actual log retention, deletion process, service providers, data rights, security controls and regional compliance before publishing.
+Nexus may store limited recent dialogue and a last-job reference in AWS DynamoDB. The example configuration uses a short session retention period, but DynamoDB TTL deletion is asynchronous. Completed jobs, monitoring metadata and technical logs may be retained in the operator's SQLite queue, AWS CloudWatch, Cloudflare or local services. Monitoring applies only to systems configured by the operator.
 
-Nexus is not intended for children or public use without additional access controls. Do not speak passwords, payment information or other sensitive data to it. AI-generated answers can be inaccurate. Deleting Alexa voice history does not automatically delete developer-held records.
+A deploying operator must fill in the **actual** data processing entities, regions, retention periods, security measures, deletion/contact procedures and privacy rights before publication. Deleting Alexa's recordings does not automatically erase developer-controlled data.
 
-**This is only a template.** Verify your live deployment, contact information, retention, and applicable legal requirements before presenting this as a final privacy notice.
+Do not speak passwords, financial details or other sensitive information to the skill. AI answers may be inaccurate. Nexus is not ready for public or child-directed distribution without additional review.
+
+**Template only.** This is not a complete privacy notice or legal assessment.

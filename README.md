@@ -2,98 +2,135 @@
 
 <img src="assets/Nexus-Icon-108x108.png" alt="Nexus logo" width="90" />
 
-**A self-hosted AI voice assistant for Amazon Alexa, with authenticated background jobs and read-only homelab monitoring.**
+**A self-hosted AI voice assistant for conversations, monitoring and secure background automation.**
 
-Nexus combines an Alexa custom skill, AWS Lambda, Cloudflare Access, Hermes Agent, local AI inference, and a small Linux services stack. It can answer questions through an Echo and run approved monitoring jobs without giving Alexa general shell access.
+Nexus connects an Amazon Alexa custom skill to a locally hosted AI agent, a durable job queue and a restricted tool API. It is designed for **your** servers and services, not one particular homelab or hardware setup.
 
-**Current version: v1.2.0 (verified on 2 December 2026).**
+**Release status:** v1.2.0 is the last verified release. The generic host configuration in v1.3.0 is currently in development and has not been live-verified.
 
-## What works today
+## What Nexus can do
 
-| Feature | Verified state |
-| --- | --- |
-| Alexa invocation and Nexus greeting | Working on physical Echo |
-| Conversations via Hermes + local AI | Working |
-| DynamoDB recent conversation context | Working (10-minute TTL configuration) |
-| `StartHealthJobIntent` + `CheckJobIntent` | Working on Echo |
-| SQLite background queue and worker | Tested with persistent jobs |
-| Restricted tool router / auth | Tested: unknown tools 403, missing token 401 |
-| Cloudflare Access service-token routing | Authenticated HTTPS request returned 200; unauthenticated 403 |
-| `StartHomelabJobIntent` + retrieval | Working on Echo |
-| Four-server checks | PocketOracle, DarkMatter, Blackwall, Calisto reported online |
-| Smart-home control, Engram long-term memory, coding operations | Not yet implemented |
+- Converse through Alexa using Hermes Agent and a compatible AI model backend, including Ollama.
+- Queue authenticated jobs in SQLite and retrieve their results by voice.
+- Perform read-only Linux monitoring without exposing arbitrary shell commands.
+- Monitor local and remote hosts over validated, key-based SSH.
+- Optionally check Docker, NVIDIA GPUs, Ollama, systemd services, Kubernetes and Grafana.
+- Enforce tool, host and argument allowlists at the API and queue boundaries.
 
-The four-host voice report was: **“Checked four servers. PocketOracle, DarkMatter, Blackwall, Calisto responded. No explicit warning states were reported.”** This confirms host response, **not** comprehensive application health.
+Alexa, AWS and Cloudflare are still used for voice transport even when the model runs locally. Nexus does not automatically repair servers or operate smart-home devices.
 
 ## Architecture
 
-```text
-Amazon Echo / Alexa custom skill
-          |
-          v
-AWS Lambda (Python 3.12)
-  |       |       AWS Secrets Manager + DynamoDB
-  |       |
-  |       +---- HTTPS -> Cloudflare Access -> existing tunnel -> Nexus Edge :8772
-  |                                                  |         |
-  |                                                  |         +-> Queue :8771 / SQLite + Worker
-  |                                                  |                    |
-  |                                                  |                    v
-  |                                                  |                Core :8770
-  |                                                  |                    |
-  |                                                  |                 fixed SSH monitoring
-  |                                                  |
-  +---- HTTPS -> Cloudflare Access -> existing tunnel -> Alexa Bridge :8765
-                                                      |
-                                                      v
-                                                 Hermes :8642
-                                                      |
-                                                      v
-                                               Local AI / Ollama
-```
+~~~text
+Alexa Custom Skill
+      |
+      v
+AWS Lambda ------ DynamoDB / Secrets Manager
+      |
+      +---- Cloudflare Access ---- Alexa Bridge ---- Hermes Agent / Local LLM
+      |
+      +---- Cloudflare Access ---- Nexus Edge :8772
+                                      |
+                                 Queue :8771 / SQLite
+                                      |
+                                  Worker
+                                      |
+                                 Core :8770
+                                      |
+                          Configured local / SSH probes
+~~~
 
-Queue, worker and core run on PocketOracle. `8770` and `8771` are localhost-only. Edge `8772` defaults to localhost, but a LAN bind may be required if a shared tunnel has connectors on different machines; protect that port. Hermes and the Alexa bridge remain separate from the new job system.
+Core and Queue are loopback-only; Edge must remain behind dedicated authentication and appropriate network controls.
 
-## Start here
+## Requirements
 
-1. [Full setup requirements and installation](docs/SETUP.md)
-2. [Project structure and architecture](docs/ARCHITECTURE.md)
-3. [Alexa intent model and AWS Lambda](docs/ALEXA.md)
-4. [Day-to-day operations and backups](docs/OPERATIONS.md)
-5. [Security, secrets and token rotation](SECURITY.md)
-6. [Troubleshooting common errors](docs/TROUBLESHOOTING.md)
-7. [Version history and tested milestones](CHANGELOG.md)
-8. [Roadmap and versioning](docs/ROADMAP.md)
-9. [Alexa icons and draft privacy / terms](assets/) · [Privacy draft](docs/PRIVACY_POLICY_DRAFT.md) · [Terms draft](docs/TERMS_DRAFT.md)
+- Linux controller host, Python 3.11+, systemd user services and OpenSSH
+- Hermes Agent and a compatible AI model backend
+- Amazon Alexa developer account and compatible Alexa device
+- AWS Lambda, DynamoDB, Secrets Manager, appropriate IAM role
+- Cloudflare Tunnel and Access Service Auth
+- SSH access for optional remote hosts
 
-## Install the local stages
+This is a **staged integration**, not a one-command installer. Follow the [full setup guide](docs/SETUP.md).
 
-These are the actual versioned stage sources, with documented fixes and placeholder configuration for sharing:
+## Configurable host monitoring (v1.3 development)
 
-```bash
-# Run on the Linux host, in order, after backing up working services
+Monitoring targets are specified in a **local** configuration file rather than hardcoded in the application. A sample inventory:
+
+~~~json
+{
+  "controller": {
+    "enabled": true,
+    "local": true,
+    "label": "Main Server",
+    "checks": ["services"],
+    "services": ["hermes-gateway.service", "nexus-core.service"]
+  },
+  "gpu-node": {
+    "enabled": true,
+    "label": "GPU Server",
+    "ssh_target": "monitor@gpu-node.example.internal",
+    "checks": ["docker", "nvidia", "ollama"]
+  },
+  "storage-node": {
+    "enabled": false,
+    "label": "Storage Server",
+    "ssh_target": "monitor@storage.example.internal",
+    "checks": []
+  }
+}
+~~~
+
+One to eight hosts can be configured. Every reachable host gets RAM, load and root-disk metrics; additional checks are explicitly selected. Alexa only requests a **pre-approved summary**, so spoken input cannot add SSH targets or commands.
+
+See [host configuration](docs/CONFIGURATION.md) for the schema, permissions and migration from v1.2.
+
+## Installation and tests
+
+On a prepared host, with the required cloud services configured, install the historical stages in order:
+
+~~~bash
 cd stages/stage3 && bash install.sh && bash test.sh
 cd ../stage4 && bash install.sh && python3 test.py
 cd ../stage5 && bash install.sh && python3 test.py
-cd ../v1.2   && bash install.sh && python3 test.py
-```
+cd ../v1.2 && bash install.sh && python3 test.py
+~~~
 
-Those install scripts are for a prepared Hermes/bridge host, not for a new bare Linux installation. Read [SETUP](docs/SETUP.md) first. Stage 5's listener test assumes localhost; when Edge is intentionally LAN-bound, test the configured address instead.
+The v1.3 code is a **development candidate** and must be tested before upgrading a functioning installation.
 
-## Versions
+Offline tests:
 
-- **v1.0.0:** working Alexa-to-Hermes conversation, Nexus persona and DynamoDB short-term context.
-- **v1.1.0:** protected tool router, SQLite queue, worker, edge gateway, AWS-to-jobs connectivity and two-service voice checks.
-- **v1.2.0:** fixed four-machine SSH monitoring, GPU/Docker/Ollama/K3s/Grafana probes where accessible, and Alexa homelab jobs. Includes the confirmed `ssh -F` service-context fix.
+~~~bash
+python3 scripts/validate_repo.py
+python3 aws/test_lambda.py
+python3 stages/v1.3/test_generic.py
+~~~
 
-Git tags preserve each historical release. Future work should use feature branches, PRs, CI and `vMAJOR.MINOR.PATCH` tags. See [CONTRIBUTING](CONTRIBUTING.md).
+These tests do not establish production readiness or verify remote hosts. Observe each host status and complete a real Alexa job test before publishing a release.
 
-## Important security notice
+## Voice example
 
-This repository contains **examples and application source, not live credentials**. Never commit `~/.hermes/.env`, `~/.config/nexus/*.env`, Cloudflare tokens, SSH private keys, AWS secret JSON values, GPG backup archives or a live database. A Nexus Edge token was exposed during setup and **must be rotated** if still active. Prefer a **private GitHub repository** while it contains homelab-specific architecture and operational details.
+> **User:** Alexa, open Nexus.  
+> **Nexus:** Nexus online. What can I do for you?  
+> **User:** Check my homelab.  
+> **Nexus:** I've started checking your configured servers. Ask for the result of my last check.  
+> **User:** What is the result of my last check?  
+> **Nexus:** Reports whichever configured hosts responded, were unavailable or are disabled.
 
-Nexus uses cloud-hosted speech/AWS services even when its language model runs locally. Do not publish the Alexa skill to arbitrary users without account controls, rate limits, abuse prevention and stricter authorisation.
+## Documentation
 
-## Origins and attribution
+- [Setup and prerequisites](docs/SETUP.md)
+- [Generic host configuration](docs/CONFIGURATION.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Alexa model](docs/ALEXA.md)
+- [Operations and backups](docs/OPERATIONS.md)
+- [Security policy](SECURITY.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md)
+- [Roadmap](docs/ROADMAP.md) and [Changelog](CHANGELOG.md)
+- [Contributing](CONTRIBUTING.md)
 
-The initial integration was inspired by [nickcoury/alexa-private-ai](https://github.com/nickcoury/alexa-private-ai) and uses Hermes Agent as the underlying assistant. This repository packages the custom project components and reference bridge; it does **not** vendor those upstream repositories. No software licence is assigned here until the owner chooses one.
+## Contributing and licence
+
+Nexus is [MIT licensed](LICENSE). Changes should use branches and pull requests, with tests and relevant documentation updates. Third-party tools and APIs retain their own licences and terms.
+
+The Alexa/Hermes integration was informed by [Alexa Private AI](https://github.com/nickcoury/alexa-private-ai) and works with [Hermes Agent](https://github.com/NousResearch/hermes-agent). This repository must not contain live credentials, SSH private keys or private host inventory.

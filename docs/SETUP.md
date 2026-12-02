@@ -1,149 +1,130 @@
-# Complete installation and deployment guide
+# Installation and deployment guide
 
-This describes how to **recreate** the confirmed v1.2 architecture. It's not a one-command installer for AWS, Cloudflare or Hermes. Start with a non-production/test environment and **do not replace an existing working Lambda or bridge before taking backups**.
+Nexus is a staged integration of Alexa, AWS Lambda, Cloudflare Access, Hermes Agent and Linux services. It does not create cloud accounts or configure Alexa automatically. Start with a **test environment**, preserve working configurations and never commit live secrets.
 
-## 0. Requirements
+## Requirements
 
-- Linux host with Python 3.11+ for Nexus Core/queue/worker/edge; tested on PocketOracle with Python 3.13 and user-systemd services.
-- Existing local Hermes Agent gateway and a configured local LLM backend (for example Ollama on a GPU machine).
-- `ssh`, `systemctl --user`, `curl`, `ss`, SQLite support in Python standard library, GPG for encrypted backups.
-- AWS account with Lambda Python 3.12 runtime, Secrets Manager, DynamoDB, IAM role with scoped permissions, CloudWatch logs.
-- Alexa Developer Console skill in English (UK), associated with your Echo's Amazon account.
-- Cloudflare zone, active cloudflared tunnel and a Cloudflare Access self-hosted application for each public hostname.
-- Verified DNS, TLS and private authentication; no open router port forwards required.
+- Linux controller with Python 3.11+; systemd user services; curl, ssh and sqlite3-enabled Python.
+- Existing Hermes Agent gateway, with a compatible model backend such as Ollama.
+- AWS account: Lambda Python 3.12, Secrets Manager, DynamoDB, scoped IAM permissions, CloudWatch logs.
+- Alexa Developer Console: custom skill and corresponding Alexa account/device.
+- Cloudflare zone, tunnel and Access **Service Auth** applications for both Alexa bridge and jobs endpoints.
+- Host key verification and appropriate private SSH keys for remote monitoring.
+- Optional GnuPG for encrypted backups.
 
-## 1. Confirm Hermes and the Alexa bridge
+## 1. Hermes and Alexa bridge
 
-```bash
+Install and configure Hermes Agent according to its upstream instructions, using an authenticated API endpoint. Review the example HTTP bridge at [alexa/bridge](../alexa/bridge/) rather than overwriting an existing bridge.
+
+Local example checks:
+
+~~~bash
 systemctl --user is-active hermes-gateway.service hermes-alexa.service
 curl -fsS http://127.0.0.1:8642/health
 curl -fsS http://127.0.0.1:8765/health
-```
+~~~
 
-The reference bridge source is `alexa/bridge/server.py` and the user-systemd example is next to it. **It is a reconstruction**: do not blindly overwrite an existing working bridge. Set `BRIDGE_HOST` to loopback for a same-host connector or a protected LAN address for remote connector replicas. Maintain a bearer token at the Hermes API and Cloudflare Service Auth at the public edge.
+If a Cloudflare connector is on another host, the bridge must bind to a protected interface reachable by the connector; do not expose it directly to the public Internet.
 
-## 2. Cloudflare Access and existing tunnel
+## 2. Cloudflare Access
 
-Create two published routes on the existing tunnel (replace example addresses and hostname):
+Configure two separate published hostnames on a Cloudflare tunnel:
 
-| Hostname | Origin | Cloudflare Access |
-| --- | --- | --- |
-| `alexa.example.com` | `http://<trusted-LAN-address>:8765` | `Service Auth`, dedicated Alexa token |
-| `nexus-jobs.example.com` | `http://<trusted-LAN-address>:8772` | `Service Auth`, dedicated Jobs token |
+| Example hostname | Backend origin | Protection |
+|---|---|---|
+| alexa.example.com | Bridge on port 8765 | Dedicated Access Service Auth |
+| jobs.example.com | Nexus Edge on port 8772 | Different Access Service Auth |
 
-If tunnel replicas run only on the same host, localhost origins can work. For multiple hosts, every replica must reach the origin. Enforce LAN ACLs/firewall for listeners on network interfaces. Check public denial with `curl -o /dev/null -w '%{http_code}\n' https://nexus-jobs.example.com/health` (expect `401`/`403` when unauthorised). Then test with Service Auth headers, without displaying them:
+Use local loopback origins if the connector is colocated with the service, or a trusted LAN destination with firewall restrictions otherwise. A 502 often indicates origin connectivity; a 302 to login can indicate an interactive policy instead of Service Auth. Unauthenticated requests should be rejected.
 
-```bash
-read -rs -p 'CF Access Client ID: ' CF_ID; echo
-read -rs -p 'CF Access Client Secret: ' CF_SECRET; echo
-printf 'header = "CF-Access-Client-Id: %s"\nheader = "CF-Access-Client-Secret: %s"\n' "$CF_ID" "$CF_SECRET" \
-  | curl --config - -sS --max-time 15 -w '\nHTTP %{http_code}\n' \
-      https://nexus-jobs.example.com/health
-unset CF_ID CF_SECRET
-```
+## 3. AWS Lambda and credentials
 
-**Expected:** `200` with `nexus-edge` JSON. A `302` redirect to Cloudflare login often means the token is recognised but isn't approved by a `Service Auth` policy. A `502` usually means tunnel-to-origin connectivity failed.
+Configure Secrets Manager with these JSON keys and **real secret values kept in AWS**:
 
-## 3. AWS setup
-
-Create AWS Secrets Manager secret `alexa-hermes/credentials` containing JSON with **six values**. The *keys* are shown below, not the secret values:
-
-```json
+~~~json
 {
-  "HERMES_API_KEY": "<your-hermes-key>",
-  "CF_ACCESS_CLIENT_ID": "<alexa-service-client-id>",
-  "CF_ACCESS_CLIENT_SECRET": "<alexa-service-client-secret>",
-  "NEXUS_EDGE_TOKEN": "<edge-token-from-pocketoracle>",
-  "NEXUS_CF_ACCESS_CLIENT_ID": "<jobs-service-client-id>",
-  "NEXUS_CF_ACCESS_CLIENT_SECRET": "<jobs-service-client-secret>"
+  "HERMES_API_KEY": "YOUR_SECRET",
+  "CF_ACCESS_CLIENT_ID": "YOUR_SECRET",
+  "CF_ACCESS_CLIENT_SECRET": "YOUR_SECRET",
+  "NEXUS_EDGE_TOKEN": "YOUR_SECRET",
+  "NEXUS_CF_ACCESS_CLIENT_ID": "YOUR_SECRET",
+  "NEXUS_CF_ACCESS_CLIENT_SECRET": "YOUR_SECRET"
 }
-```
+~~~
 
-Create DynamoDB table `alexa-hermes-sessions` with partition key **`userId` (String)** and TTL field **`ttl`**. It holds recent conversation context and separate job-pointer records. Configure Lambda environment values from `aws/.env.example`, especially `HERMES_URL`, `NEXUS_JOBS_URL`, `SECRET_NAME`, `DYNAMODB_TABLE` and `MODEL`. Deploy `aws/lambda_function.py` in the AWS Lambda console (handler `lambda_function.lambda_handler`, runtime Python 3.12, architecture that supports boto3). `boto3` is provided in the managed runtime, but pin/package dependencies for reproducibility if you distribute widely.
+The schema examples are placeholders, not usable tokens. Set the Lambda environment variables from [aws/.env.example](../aws/.env.example), including HERMES_URL, NEXUS_JOBS_URL, SECRET_NAME, DYNAMODB_TABLE and MODEL. Set the handler to lambda_function.lambda_handler.
 
-IAM: grant only `secretsmanager:GetSecretValue` for the designated secret ARN; `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:DeleteItem` for this table ARN; and CloudWatch basic execution logging. Use secret rotation and avoid hardcoded tokens in files. Changing Secrets Manager doesn't force Lambda to drop its warm `_cached_credentials`: update the Lambda configuration or redeploy to refresh containers.
+DynamoDB: create a table with string partition key **userId** and TTL field **ttl**. Scope Lambda's IAM access to the required secret and table, plus normal CloudWatch logging. Avoid recording bearer tokens or complete request bodies in logs.
 
-Alexa's normal custom-skill reply deadline is considerably shorter than the `HERMES_TIMEOUT_SECONDS=25` backend diagnostic setting. Long tasks should use the queue rather than waiting for a synchronous reply.
+The Lambda can cache secrets during a warm invocation. After rotating a token, refresh Lambda execution environments as part of the rollout.
 
-## 4. Alexa developer console
+## 4. Alexa custom skill
 
-1. Create a Custom Skill and choose `en-GB`.
-2. Set the skill name and invocation (`nexus` if accepted; some single-word invocations aren't eligible for public certification).
-3. Add the intent definitions from `alexa/interaction-model/en-GB.example.json` or merge them into your existing working model. Check `ChatIntent` slot `query` type `AMAZON.SearchQuery` and retain all existing samples that work.
-4. Point your Alexa skill endpoint to your AWS Lambda ARN. If regional endpoints are configured, ensure they match your intended version/alias.
-5. Set Test mode to **Development**; test with the Echo on the same Amazon developer account.
-6. Test: `Alexa, open Nexus`; `Tell me what Docker is`; `Start a Nexus health check`; `What is the result of my last check`; `Check my homelab` and retrieve again.
-7. For public distribution, create an accurate privacy policy, terms, data deletion workflow, rate limits and per-user permissions. Do not publish a private homelab backend to arbitrary users.
+Create an Alexa custom skill (the provided interaction model uses English UK) and set its Lambda ARN endpoint. Start with [alexa/interaction-model/en-GB.example.json](../alexa/interaction-model/en-GB.example.json).
 
-## 5. Install Stage 3 restricted tool router
+Required custom intents: ChatIntent, ClearHistoryIntent, StartHealthJobIntent, StartHomelabJobIntent, CheckJobIntent. Save and build the language model. Test launch, conversation, a basic health job, a monitoring job and result retrieval.
 
-```bash
+Alexa utterances cannot specify the target SSH host; the monitor uses the local allowlist.
+
+## 5. Install Linux components
+
+On the prepared controller host, from a local clone of this repository:
+
+~~~bash
 cd stages/stage3
-bash install.sh
-bash test.sh
-```
-
-Expect `STAGE3_OK`. Local API `127.0.0.1:8770` requires `NEXUS_API_KEY` generated in `~/.config/nexus/core.env`. Do not send it to Alexa/Lambda or add it to Git.
-
-## 6. Install Stage 4 queue and worker
-
-```bash
+bash install.sh && bash test.sh
 cd ../stage4
-bash install.sh
-python3 test.py
-```
-
-Expect `STAGE4_OK`, with a completed job in SQLite under `~/.local/state/nexus/jobs.sqlite3`. After a restart, listener readiness can lag behind `systemctl is-active`; the repo's Stage 4 test waits briefly for readiness.
-
-## 7. Install Stage 5 Edge
-
-```bash
+bash install.sh && python3 test.py
 cd ../stage5
-bash install.sh
-python3 test.py
-```
+bash install.sh && python3 test.py
+~~~
 
-Expect `STAGE5_LOCAL_OK`, with Edge on `127.0.0.1:8772`. The installer generates `~/.config/nexus/edge.env` containing independent `NEXUS_EDGE_TOKEN`. This edge is not an unrestricted command proxy. If your tunnel connectors are remote, configure a LAN bind **after** protecting the network, and retest via that LAN IP. The default Stage 5 `test.py` asserts loopback: do not expect that assertion to pass after deliberately moving to a LAN address.
+Expected markers: STAGE3_OK, STAGE4_OK and STAGE5_LOCAL_OK. The Stage 5 test expects loopback and needs adjustment when Edge is intentionally bound to a trusted LAN interface. Never put Core or Queue on a public interface.
 
-## 8. Install v1.2 monitoring
+## 6. Stable v1.2 release
 
-```bash
+The historical v1.2 stage uses a fixed monitoring inventory and should only be installed following its [version-specific instructions](../stages/v1.2/README.md):
+
+~~~bash
 cd ../v1.2
 bash install.sh
 python3 test.py
-```
+~~~
 
-Expect `NEXUS_V12_OK`. The installer deploys the homelab monitor, updates Core/Worker/Queue and creates `~/.config/nexus/hosts.json` from `hosts.example.json` only if absent. Configure real SSH endpoints in **the local** hosts JSON (never commit it):
+The v1.2 code and tag are preserved for existing deployments. Its historic four-host inventory is not a requirement of the new generic model.
 
-```json
-{
-  "pocketoracle": {"enabled": true},
-  "darkmatter": {"enabled": true, "ssh_target": "monitor@darkmatter.local"},
-  "blackwall": {"enabled": true, "ssh_target": "monitor@blackwall.local"},
-  "calisto": {"enabled": true, "ssh_target": "monitor@calisto.local"}
-}
-```
+## 7. Generic v1.3 development candidate
 
-Set up a verified, passwordless *monitoring* SSH identity on PocketOracle and authorise its public key on the remote hosts. Recommended: dedicated `monitor` users with limited privileges, never passwordless sudo or membership of Docker/root groups solely for monitoring. Place the key path in `~/.ssh/config`; SSH verifies known host keys and runs in BatchMode. The working v1.2 source explicitly uses `ssh -F ~/.ssh/config` to avoid the systemd-proxy-config error observed on PocketOracle. Test the **remote Python probe** under systemd if `ssh hostname` succeeds but queued checks still fail.
+Configure host aliases, friendly labels and approved checks in the private local hosts file. Read [host configuration](CONFIGURATION.md) and [stage README](../stages/v1.3/README.md) before installing this **unreleased** version.
 
-**Critical distinction:** `NEXUS_V12_OK` alone does not prove hosts are online. Look for four `online` lines in `=== QUEUED HOMELAB SUMMARY ===`; an entry can return `unavailable` while the test still passes.
+~~~bash
+cd ../v1.3
+python3 test_generic.py
+bash install.sh
+python3 test.py
+~~~
 
-## 9. Alexa v1.2 deployment and tests
+Expected local marker: NEXUS_V13_OK, plus individual host results to inspect. Upgrade does not automatically map historic host roles to new plugins. The installer preserves existing host settings, so you must select your desired checks explicitly.
 
-After verifying local monitoring, back up the live Lambda source. Deploy this repository's `aws/lambda_function.py`, retaining all environment variables and Secrets Manager values. Add `StartHomelabJobIntent` with sample phrases under Alexa's en-GB model; save and Build Model. No slot needed. The existing `CheckJobIntent` retrieves the latest job, whichever type it was.
+## 8. Deploy Lambda and validate voice
 
-Run offline Lambda regression tests locally:
+Back up the existing Lambda version. Deploy [aws/lambda_function.py](../aws/lambda_function.py) and keep the necessary environment and Secrets Manager settings. Offline mocks:
 
-```bash
+~~~bash
 python3 aws/test_lambda.py
-```
+~~~
 
-Expected `LAMBDA_V12_OK`. The test uses mocks and never contacts AWS. Live confirmation on 2026-12-02: Echo successfully started a four-host check and read back that all four hosts responded.
+Verify the actual end-to-end flow on an Echo:
+- Alexa opens Nexus and talks to the model.
+- StartHomelabJobIntent queues a job.
+- CheckJobIntent retrieves a grounded report with the configured host labels.
 
-## 10. Rollback and backups
+A successful mocked test or a responding SSH host is not a guarantee that every service is healthy.
 
-Use `scripts/backup-pocketoracle.sh` to create an encrypted local snapshot; verify GPG passphrase handling. Before upgrading, also back up Lambda code/config, Alexa interaction model and Cloudflare route/Access-policy metadata through their respective consoles; these are **not** captured in the PocketOracle tarball.
+## 9. Backup, rollback and cost
 
-`stages/v1.2/rollback.sh` restores the previous Core, Queue and Worker files from the last v1.2 backup directory. Stage 4/5 rollback scripts disable the new services without touching Alexa. Reverting Lambda requires deploying your saved previous version.
+Use [scripts/backup-nexus.sh](../scripts/backup-nexus.sh) to create a GPG-encrypted backup on the controller host. Export your AWS Lambda source, Alexa interaction model and Cloudflare route/policy details separately. Store encryption keys and archives securely.
 
-**Cost:** Lambda free-tier usage may cover personal requests; Secrets Manager is generally metered and CloudWatch/DynamoDB can incur costs. Configure AWS Budgets alerts. Do not assume all AWS use is free.
+Each stage contains rollback instructions. Nexus v1.3 does not change Alexa, Hermes or Edge services, but a Lambda code rollback is a separate AWS operation.
+
+AWS Secrets Manager, DynamoDB, Lambda, CloudWatch and Cloudflare can incur charges. Set budgets, monitor usage and consider the privacy implications of transmitting voice requests through cloud providers.

@@ -1,32 +1,16 @@
-# Roadmap and iterative development
+# Project roadmap
 
-## v1.0.0 — Voice foundation ✅
-Alexa custom skill, Lambda, secure public bridge, Hermes AI and short-term context.
+| Version | Status | Goal |
+|---|---|---|
+| v1.0.0 | Released | Alexa conversation foundation |
+| v1.1.0 | Released | Durable background jobs and guarded tools |
+| v1.2.0 | Released, tested in one deployment | Read-only host monitoring and Alexa reporting |
+| v1.3.0 | In development | Generic, locally configurable host inventory and dynamic voice summaries |
+| v1.4.0 | Planned | Monitoring thresholds, detailed diagnostics, dashboards and alerts |
+| v1.5.0 | Planned | Optional long-term memory adapter with user-scoped controls |
+| v1.6.0 | Planned | Optional smart-home adapters with explicit permissions |
+| Later | Ideas | Developer CI integrations, plug-in system, multi-user controls |
 
-## v1.1.0 — Safe background jobs ✅
-Restricted tool API, persistent SQLite queue, worker, separate authenticated Edge gateway, Alexa job intents, encrypted backup.
+The v1.3 candidate removes assumptions about host names and roles. Owners choose up to eight approved hosts and fixed probes through a local configuration file. Stable release requires on-device tests, AWS regression checks and a successful physical Alexa job.
 
-## v1.2.0 — Real homelab monitoring ✅
-Four-host allowlist (PocketOracle, DarkMatter, Blackwall, Calisto), local/remote fixed read-only probes, reliable SSH under systemd, Alexa homelab command and results.
-
-## v1.3.0 — Better monitoring (planned)
-Per-service status and alerts, accurate detection of missing Docker/Kubernetes permissions, thresholds for disk/memory/GPU, richer spoken summaries and monitoring dashboards.
-
-## v1.4.0 — Long-term memory (planned)
-Engram adapter, explicit remembering/forgetting, user-scoped data, privacy controls and retrieval tests.
-
-## v1.5.0 — Smart home (planned)
-Home Assistant adapter for approved devices, read-only discovery before actions, narrow permissions and optional secondary approval.
-
-## v1.6.0 — Developer tools (planned)
-Read-only Forgejo/GitHub build and deployment status, draft PR creation with human confirmation, audit logs and rollback paths.
-
-## Later
-Per-speaker personalization, Telegram status notifications, periodic failure checks, Prometheus/Grafana metrics, improved Alexa conversation model, security audit and publishing readiness.
-
-### Process
-
-- Feature → issue → branch → tests → draft PR → review → merge → tag/release.
-- No automatic deployment to live PocketOracle or public Alexa publication without an explicit deployment decision.
-- Redact logs and ensure `hosts.json`, `.env`, SSH keys and database archives never enter commits.
-- Keep the four-host inventory current: Earth, Orion and Neptune are retired and not present in v1.2 allowlists.
+Development process: issue → branch → tests → pull request → review → merge → deliberate deployment → version tag. CI alone cannot verify live AWS, Alexa, Cloudflare or SSH behaviour.

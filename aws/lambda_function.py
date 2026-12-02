@@ -302,7 +302,7 @@ def handle_start_health_job(user_id):
 
 
 def handle_start_homelab_job(user_id):
-    """A fixed, read-only four-host monitoring job. No voice-derived tool arguments."""
+    """Queue a configured inventory check; Alexa provides no host arguments."""
     try:
         response = nexus_job_request("POST", "/v1/jobs", {
             "tool": "homelab.summary", "args": {},
@@ -312,43 +312,59 @@ def handle_start_homelab_job(user_id):
             raise RuntimeError("unexpected_jobs_response")
         remember_job(user_id, job_id)
         return build_response(
-            "I've started checking PocketOracle, DarkMatter, Blackwall and Calisto. "
+            "I've started checking your configured servers. "
             "Ask for the result of my last check.",
             reprompt="Would you like to check the result?",
         )
     except Exception as error:
-        logger.error("Nexus could not start homelab job: %s", type(error).__name__)
-        return build_response("I couldn't start the homelab check. Try again shortly.")
+        logger.error("Nexus could not start monitoring job: %s", type(error).__name__)
+        return build_response("I couldn't start the server check. Try again shortly.")
 
 
 def speak_homelab_summary(result):
-    """No offline claims merely because SSH authentication or monitoring failed."""
-    hosts = result.get("hosts")
-    if not isinstance(hosts, list) or {h.get("name") for h in hosts if isinstance(h,dict)} != {
-        "pocketoracle", "darkmatter", "blackwall", "calisto"
-    }:
-        return "The homelab check finished, but the report was incomplete."
-    pretty = {
-        "pocketoracle": "PocketOracle", "darkmatter": "DarkMatter",
-        "blackwall": "Blackwall", "calisto": "Calisto",
-    }
-    online = [pretty[h["name"]] for h in hosts if h.get("reachability")=="online"]
-    unready = [pretty[h["name"]] for h in hosts if h.get("reachability")!="online"]
+    """Speak only reported states; never mistake a missed probe for an outage."""
+    hosts = result.get("hosts") if isinstance(result, dict) else None
+    if not isinstance(hosts, list) or not (1 <= len(hosts) <= 8):
+        return "The monitoring check finished, but the report was incomplete."
+    labels = []
+    for item in hosts:
+        if not isinstance(item, dict):
+            return "The monitoring check finished, but the report was incomplete."
+        name = item.get("name")
+        label = item.get("label") or (name.replace("-", " ").title() if isinstance(name, str) else "")
+        if (not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", name)
+                or not isinstance(label, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}", label)
+                or item.get("reachability") not in ("online", "unavailable", "not_configured")):
+            return "The monitoring check finished, but the report was incomplete."
+        labels.append((name,label))
+    if len(set(name for name,_ in labels)) != len(labels):
+        return "The monitoring check finished, but the report was incomplete."
+
+    online = [label for item,(_,label) in zip(hosts,labels) if item["reachability"]=="online"]
+    unavailable = [label for item,(_,label) in zip(hosts,labels) if item["reachability"]=="unavailable"]
+    unconfigured = [label for item,(_,label) in zip(hosts,labels) if item["reachability"]=="not_configured"]
+    total = len(hosts)
+    answer = "Checked " + str(total) + (" server. " if total == 1 else " servers. ")
+    answer += (", ".join(online)+" responded. " if online else "No servers returned a monitoring report. ")
+    if unavailable:
+        answer += ", ".join(unavailable) + " could not be checked; that does not necessarily mean they are offline. "
+    if unconfigured:
+        answer += ", ".join(unconfigured) + " are not configured for monitoring. "
     alerts = []
-    for h in hosts:
-        if h.get("reachability") != "online":
+    for item,(_,label) in zip(hosts,labels):
+        if item["reachability"]!="online":
             continue
-        for key,info in (h.get("checks") or {}).items():
-            if isinstance(info,dict) and info.get("status") == "warning":
-                alerts.append(pretty[h["name"]]+" has a warning for "+key.replace(".service", ""))
-    answer = ("Checked four servers. " +
-              (", ".join(online)+" responded. " if online else "None of the servers returned a monitoring report. "))
-    if unready:
-        answer += ", ".join(unready)+" could not be checked; that does not necessarily mean they're offline. "
+        checks=item.get("checks") or {}
+        if not isinstance(checks, dict):
+            return "The monitoring check finished, but the report was incomplete."
+        for key, info in checks.items():
+            if isinstance(key,str) and isinstance(info,dict) and info.get("status")=="warning":
+                alerts.append(label+" has a warning for "+key.replace(".service","")[:50])
     if alerts:
-        answer += ". ".join(alerts[:2])+"."
-        if len(alerts)>2:answer += " Additional warnings were found."
-    elif not unready:
+        answer += ". ".join(alerts[:2]) + "."
+        if len(alerts)>2:
+            answer += " Additional warnings were found."
+    elif not unavailable and not unconfigured:
         answer += "No explicit warning states were reported."
     return answer
 

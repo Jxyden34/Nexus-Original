@@ -1,31 +1,32 @@
-# Alexa interaction model and Lambda
+# Alexa intents and voice testing
 
-## Intents required for v1.2
+Nexus uses an Alexa custom skill with a Lambda backend. The skill forwards conversations to Hermes Agent and sends **fixed jobs** to Nexus Edge.
 
-| Intent | Slots | Example after opening Nexus |
+| Intent | Slots | Example phrase |
 |---|---|---|
-| `ChatIntent` | `query`: `AMAZON.SearchQuery` | `Tell me what Docker is` |
-| `ClearHistoryIntent` | None | `Clear my conversation` |
-| `StartHealthJobIntent` | None | `Start a Nexus health check` |
-| `CheckJobIntent` | None | `What is the result of my last check` |
-| `StartHomelabJobIntent` | None | `Check my homelab` |
-| `AMAZON.HelpIntent`, `AMAZON.StopIntent`, `AMAZON.CancelIntent`, `AMAZON.FallbackIntent` | Built in | `Help`, `Stop` |
+| ChatIntent | query (AMAZON.SearchQuery) | Tell me about Docker |
+| ClearHistoryIntent | None | Clear my conversation |
+| StartHealthJobIntent | None | Start a Nexus health check |
+| StartHomelabJobIntent | None | Check my homelab |
+| CheckJobIntent | None | What is the result of my last check |
+| Standard Help/Stop/Fallback | Built in | Help |
 
-`ChatIntent` uses **carrier phrases** ending in `{query}`. Without a match, Alexa invokes `AMAZON.FallbackIntent`, speaking “I didn't catch that”, even though the language model itself is fine. Don't expect every free-form phrase to work. You can add tested samples, then save/build the en-GB language model. Profile personalization is optional and does **not** automatically provide the speaker's name to Hermes.
+The [sample en-GB interaction model](../alexa/interaction-model/en-GB.example.json) includes carrier phrases for SearchQuery. Build the model in the Alexa Developer Console after changing any intents.
 
-## Test examples
+## Read-only monitoring job
 
-- `Alexa, open Nexus` → Nexus welcome.
-- `Tell me what Docker is` → answer through Hermes.
-- `Start a Nexus health check` → queues check of Hermes gateway and Alexa bridge.
-- `What is the result of my last check` → reads the result.
-- `Check my homelab` → queues an approved four-host check.
-- `What is the result of my last check` → reports online/unavailable hosts and warnings.
+The voice command submits only **homelab.summary** with empty arguments. Host IDs, labels, SSH targets, tools and secrets are not sourced from Alexa utterances. Nexus Core loads a local host allowlist. The Lambda code in the v1.3 development branch accepts a variable number of hosts and speaks the labels returned by the monitoring job.
 
-The job responses are grounded in actual results; failure to authenticate over SSH is not equivalent to a server outage.
+CheckJobIntent distinguishes queued, failed and completed jobs. Its result report differentiates responding, unreachable and disabled hosts. If a check is unavailable, Alexa should not claim that the host is definitely offline.
 
-## Runtime
+## Testing
 
-Lambda receives `LaunchRequest`, `IntentRequest` and `SessionEndedRequest`. The code uses Secrets Manager to obtain tokens and DynamoDB for a 10-minute conversation context and a latest-job pointer. Each job submission uses a *fixed* tool name, never arbitrary voice-transcribed shell commands.
+The offline regression test is:
 
-The Alexa skill needs the correct regional Lambda ARN and an AWS `Alexa Skills Kit` invocation permission for that skill. The model's displayed name and invocation are separate from the Lambda `SYSTEM_PROMPT` persona name.
+~~~bash
+python3 aws/test_lambda.py
+~~~
+
+It uses mocked AWS and HTTP responses; it does not touch real skills, Cloudflare, SSH, DynamoDB or model services. Before a stable release, perform a physical Echo test with the exact Lambda version and interaction model deployed.
+
+Nexus depends on AWS and Alexa even when its language model runs locally. Public skill distribution requires user security, privacy, retention and abuse controls beyond this personal deployment model.

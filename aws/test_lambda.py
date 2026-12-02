@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline Alexa regression tests for stage 5B + v1.2."""
+"""Offline Alexa regression tests for stage 5B + generic host inventory."""
 import importlib.util, io, json, os, sys, types
 from unittest.mock import patch
 os.environ['HERMES_URL']='https://alexa.example.test/v1/chat/completions'
@@ -37,10 +37,10 @@ def urlopen(req,timeout=0):
         return Response({'ok':True,'job_id':last_job,'state':'queued'})
     if req.full_url.endswith('/'+last_job):
         result=({'hosts':[
-             {'name':'pocketoracle','reachability':'online','checks':{}},
-             {'name':'darkmatter','reachability':'online','checks':{}},
-             {'name':'blackwall','reachability':'not_configured'},
-             {'name':'calisto','reachability':'unavailable'},
+             {'name':'controller','label':'Main Server','reachability':'online','checks':{}},
+             {'name':'gpu-node','label':'GPU Server','reachability':'online','checks':{}},
+             {'name':'apps-node','label':'App Server','reachability':'not_configured'},
+             {'name':'cluster-node','label':'Cluster Server','reachability':'unavailable'},
         ]} if job_type['tool']=='homelab.summary' else
         {'services':[{'service':'hermes-gateway.service','status':'active'},
                      {'service':'hermes-alexa.service','status':'active'}]})
@@ -58,13 +58,13 @@ with patch.object(lam.urllib.request,'urlopen',side_effect=urlopen):
     state['state']='completed'
     assert 'both running' in ask('CheckJobIntent')
     print('PASS original two-service Alexa health check')
-    assert 'started checking PocketOracle' in ask('StartHomelabJobIntent')
+    assert 'started checking your configured servers' in ask('StartHomelabJobIntent')
     state['state']='queued'
     assert 'still running' in ask('CheckJobIntent')
     state['state']='completed'
     result=ask('CheckJobIntent')
-    assert 'PocketOracle' in result and 'DarkMatter' in result and 'could not be checked' in result, result
-    print('PASS new four-host background job and safe partial-status reporting')
+    assert 'Main Server' in result and 'GPU Server' in result and 'could not be checked' in result, result
+    print('PASS config-driven host summary and safe partial-status reporting')
     lam.NEXUS_JOBS_URL='http://insecure.example.test'
     assert "couldn&#x27;t start" in ask('StartHomelabJobIntent')
     print('PASS insecure job endpoint rejected')

@@ -1,7 +1,9 @@
-# Nexus terms of use (DRAFT)
+# Nexus terms of use template (DRAFT)
 
 **Operator:** [OPERATOR NAME] | **Contact:** [CONTACT EMAIL] | **Last reviewed:** [DATE]
 
-Nexus is an experimental AI voice assistant whose responses may be incomplete or incorrect. It is not for emergencies or high-stakes decisions. Availability depends on Alexa, AWS, Cloudflare and privately hosted infrastructure. Current features include AI conversations and read-only monitoring of the operator's own systems. Smart-home control, remote service changes and persistent Engram memory are not included in v1.2.
+Nexus is an experimental AI voice assistant for conversation and explicitly approved, read-only infrastructure checks. Responses may be incomplete or inaccurate. Availability depends on Alexa, AWS, Cloudflare and the operator's chosen AI and monitoring services.
 
-Do not use Nexus to submit credentials, request unauthorised activity, or attempt to circumvent access controls. This draft must be reviewed and tailored before any public launch.
+Nexus is not intended for emergencies or decisions requiring guaranteed accuracy. Users must not provide passwords, request unauthorised activity or attempt to bypass access controls. Smart-home changes, destructive operations and arbitrary remote execution are not included in the current release.
+
+The operator must review and complete this template, the privacy notice and the deployment's user-access controls before public distribution.
