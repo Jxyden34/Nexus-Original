@@ -1,31 +1,32 @@
-# Architecture and service inventory
+# Nexus architecture
 
-| Component | Location | Port / service | Responsibility |
-|---|---|---|---|
-| Alexa custom skill | Amazon cloud | Skill `Nexus` | Speech intents / voice responses |
-| Alexa Lambda | AWS | `lambda_function.lambda_handler` | Secure conversation and job dispatch |
-| AWS Secrets Manager | AWS | JSON secret | Hermes bearer and Cloudflare/Nexus tokens |
-| DynamoDB | AWS | `userId` table + TTL | Recent dialogue and latest job pointer |
-| Cloudflare Access | Cloudflare | Two service-token apps | HTTPS machine-to-machine authorisation |
-| Cloudflare Tunnel | Linux connector(s) | existing tunnel | Route to Alexa bridge and Nexus Edge |
-| Alexa bridge | PocketOracle | `hermes-alexa.service` / 8765 | Forward authenticated Hermes requests |
-| Hermes | PocketOracle | `hermes-gateway.service` / 8642 | Agent and local-model orchestration |
-| Nexus Core | PocketOracle | `nexus-core.service` / 127.0.0.1:8770 | Allowed read-only tools |
-| Nexus Queue | PocketOracle | `nexus-queue.service` / 127.0.0.1:8771 | Accept and store job requests |
-| Nexus Worker | PocketOracle | `nexus-worker.service` | Execute allowlisted jobs |
-| Nexus Edge | PocketOracle | `nexus-edge.service` / 8772 | Authenticated forwarding to queue |
-| Ollama / GPU | DarkMatter | local inference | Model execution |
-| Homelab monitoring | Remote SSH | fixed hosts | DarkMatter, Blackwall, Calisto plus local PocketOracle |
+Nexus has two paths: conversational AI requests and authenticated background jobs.
 
-**Host inventory in tested v1.2:** PocketOracle, DarkMatter, Blackwall, Calisto. Earth, Orion and Neptune are retired and deliberately excluded.
+| Component | Location | Role |
+|---|---|---|
+| Alexa custom skill | Amazon | Voice interface and fixed intents |
+| AWS Lambda | AWS | Conversation relay and background-job dispatch |
+| AWS Secrets Manager | AWS | Service credentials |
+| DynamoDB | AWS | Recent conversation state and latest job reference |
+| Cloudflare Tunnel and Access | Cloud / Linux connector | Authenticated HTTPS ingress |
+| Alexa bridge | Linux controller | Authenticated relay to Hermes |
+| Hermes Agent | Linux controller | AI orchestration and model backend |
+| Nexus Edge :8772 | Linux controller | Authenticated job ingress |
+| Nexus Queue :8771 | Loopback | Durable SQLite queue and status |
+| Nexus Worker | Linux controller | Execute only approved tools |
+| Nexus Core :8770 | Loopback | Enforce tool and argument permissions |
+| Monitoring targets | Local / SSH | Fixed, read-only OS and app probes |
 
-## Privilege boundaries
+The v1.2 historical implementation monitored a fixed development inventory. The v1.3 development implementation instead reads a host allowlist from the Linux operator's local config file.
 
-1. Alexa recognition is not privileged authentication. The job intents supply fixed tool IDs and `{}` arguments only.
-2. Lambda authenticates to a *separate* Cloudflare Service Auth app for jobs, then uses a separate high-entropy Nexus Edge token.
-3. Nexus Edge delegates to the local-only queue using the internal core token.
-4. Queue and core both enforce tool/argument allowlists, rejecting arbitrary shell strings and unknown hosts/services.
-5. The homelab monitor runs fixed Python probes with SSH batch mode and host-key verification. Use dedicated low-permission monitoring users for a production deployment.
-6. Sensitive write operations should require out-of-band approval and are not present in v1.2.
+## Trust boundaries
 
-No new tunnel is necessary: use an existing tunnel's additional published hostname. With multiple connectors, origin must be reachable from all connector hosts. Loopback will only work for a connector on the same host. Restrict any LAN-bound listener to trusted connector IPs where possible.
+1. Alexa requests only fixed tool names, never arbitrary shell commands, URLs or hosts.
+2. Lambda authenticates to Cloudflare Service Auth and Nexus Edge with separate credentials.
+3. Edge forwards to the local queue. The queue and Core independently validate tool parameters.
+4. Remote probes use locally approved SSH endpoints, non-interactive SSH, strict host-key validation and bounded timeouts.
+5. Read-only checks do not restart services or modify the hosts. Optional application metrics depend on the permissions of the monitoring identity.
+
+The controller and model backend do not have to be on the same host. Any LAN-bound Edge port must be firewall-restricted in addition to its bearer token. Do not expose Core or Queue directly to the Internet.
+
+A responsive server or HTTP endpoint does **not** prove that all applications, disks or backups are healthy. See the [configuration guide](CONFIGURATION.md) and [security policy](../SECURITY.md).
