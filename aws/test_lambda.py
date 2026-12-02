@@ -7,10 +7,13 @@ os.environ['NEXUS_JOBS_URL']='https://nexus-jobs.example.test'
 os.environ['ENGRAM_URL']='https://engram.example.test'
 os.environ['ENGRAM_ALLOWED_USER_IDS']='same-user'
 DATA={}
+CREATED=[]
 class Table:
     def get_item(self,Key):return {'Item':DATA[Key['userId']]} if Key['userId'] in DATA else {}
     def put_item(self,Item):DATA[Item['userId']]=Item
-    def delete_item(self,Key):DATA.pop(Key['userId'],None)
+    def delete_item(self,Key,ReturnValues=None):
+        item=DATA.pop(Key['userId'],None)
+        return {'Attributes':item} if ReturnValues=='ALL_OLD' and item is not None else {}
 class Res:
     def Table(self,_):return Table()
 class Secrets:
@@ -20,12 +23,13 @@ class Secrets:
             'CF_ACCESS_CLIENT_SECRET':'dummy', 'NEXUS_EDGE_TOKEN':'dummy',
             'NEXUS_CF_ACCESS_CLIENT_ID':'dummy','NEXUS_CF_ACCESS_CLIENT_SECRET':'dummy',
             'ENGRAM_API_KEY':'mem_live_mock_scoped_readonly',
+            'ENGRAM_WRITE_API_KEY':'mem_live_mock_scoped_write',
         })}
 sys.modules['boto3']=types.SimpleNamespace(client=lambda _:Secrets(),resource=lambda _:Res())
 spec=importlib.util.spec_from_file_location('nexus_lambda',os.path.join(os.path.dirname(__file__),'lambda_function.py'))
 lam=importlib.util.module_from_spec(spec);spec.loader.exec_module(lam)
 class Response:
-    def __init__(self,obj):self.raw=json.dumps(obj).encode()
+    def __init__(self,obj,status=200):self.raw=json.dumps(obj).encode();self.status=status
     def __enter__(self):return self
     def __exit__(self,*args):return False
     def read(self,n=-1):return self.raw[:n]
@@ -34,6 +38,14 @@ job_type={'tool':'nexus.health_summary'}
 state={'state':'queued'}
 def urlopen(req,timeout=0):
     assert req.full_url.startswith(('https://nexus-jobs.example.test/','https://alexa.example.test/','https://engram.example.test/'))
+    if req.full_url == 'https://engram.example.test/api/v1/memories':
+        assert req.get_header('Authorization') == 'Bearer mem_live_mock_scoped_write'
+        body=json.loads(req.data)
+        assert body['memory_type'] == 'general'
+        assert body['source_type'] == 'alexa_voice'
+        assert body['metadata']['confirmed_by_voice'] is True
+        CREATED.append(body)
+        return Response({'id':'e61745dc-cdf5-443f-8eb0-f81d843a8a9d'},status=201)
     if req.full_url == 'https://engram.example.test/api/v1/intelligence/context':
         assert req.get_header('Authorization') == 'Bearer mem_live_mock_scoped_readonly'
         body=json.loads(req.data)
@@ -49,6 +61,18 @@ def urlopen(req,timeout=0):
              {'name':'gpu-node','label':'GPU Server','reachability':'online','checks':{}},
              {'name':'apps-node','label':'App Server','reachability':'not_configured'},
              {'name':'cluster-node','label':'Cluster Server','reachability':'unavailable'},
+             {'name':'darkmatter','label':'DarkMatter','reachability':'online',
+              'metrics':{'memory_percent':68,'root_disk_percent':30,'load_1min':1.2},
+              'checks':{'gpus':{'status':'ok','devices':[
+                'NVIDIA RTX 3060, 1024, 12288, 18',
+                'NVIDIA RTX 3060, 512, 12288, 8']},
+                'ollama':{'status':'ok','http':200},
+                'docker':{'status':'ok','running_count':3}}},
+             {'name':'blackwall','label':'Blackwall','reachability':'online',
+              'checks':{'docker':{'status':'ok','running_count':5}}},
+             {'name':'calisto','label':'Calisto','reachability':'online',
+              'checks':{'k3s':{'status':'ok','nodes':[{'name':'calisto','ready':'True'}]},
+                        'grafana':{'status':'ok','http':200}}},
         ]} if job_type['tool']=='homelab.summary' else
         {'services':[{'service':'hermes-gateway.service','status':'active'},
                      {'service':'hermes-alexa.service','status':'active'}]})
@@ -56,8 +80,9 @@ def urlopen(req,timeout=0):
     if req.full_url.endswith('/v1/chat/completions'):
         return Response({'choices':[{'message':{'content':'Conversational reply'}}]})
     raise AssertionError(req.full_url)
-def ask(intent, slots=None, user_id='same-user'):
-    event={'session':{'user':{'userId':user_id}},'request':{'type':'IntentRequest','intent':{'name':intent,'slots':slots or {}}}}
+def ask(intent, slots=None, user_id='same-user', session_id='test-session'):
+    event={'session':{'user':{'userId':user_id},'sessionId':session_id},
+           'request':{'type':'IntentRequest','intent':{'name':intent,'slots':slots or {}}}}
     return lam.lambda_handler(event,None)['response']['outputSpeech']['ssml']
 with patch.object(lam.urllib.request,'urlopen',side_effect=urlopen):
     assert 'Nexus online' in lam.handle_launch({'session':{'user':{'userId':'same-user'}}})['response']['outputSpeech']['ssml']
