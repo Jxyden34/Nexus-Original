@@ -12,6 +12,7 @@ import logging
 import re
 import os
 import time
+from decimal import Decimal
 import urllib.error
 import urllib.request
 from urllib.parse import urlparse
@@ -40,6 +41,11 @@ ENGRAM_TIMEOUT_SECONDS = min(4.0, max(0.5, float(os.environ.get("ENGRAM_TIMEOUT_
 ENGRAM_ALLOWED_USER_IDS = frozenset(
     s.strip() for s in os.environ.get("ENGRAM_ALLOWED_USER_IDS", "").split(",") if s.strip()
 )
+
+# Optional voice memory creation. Read-only retrieval remains unaffected.
+ENGRAM_WRITE_ENABLED = os.environ.get("ENGRAM_WRITE_ENABLED", "").strip().lower() == "true"
+MEMORY_PENDING_TTL_SECONDS = 120
+ALLOWED_HOST_DETAILS = frozenset(("gpus", "docker", "ollama", "kubernetes", "grafana"))
 
 
 secrets_client = boto3.client("secretsmanager")
@@ -352,11 +358,147 @@ def handle_recall_memory(user_id, topic):
         )
 
 
+def pending_memory_key(user_id):
+    return "nexus-pending-memory:" + user_id
+
+
+def memory_write_authorised(user_id):
+    return bool(
+        ENGRAM_WRITE_ENABLED and ENGRAM_URL and
+        isinstance(user_id, str) and user_id not in ("", "anonymous-test")
+        and user_id in ENGRAM_ALLOWED_USER_IDS
+    )
+
+
+def store_pending_memory(user_id, session_id, fact):
+    table.put_item(Item={
+        "userId": pending_memory_key(user_id),
+        "fact": fact,
+        "sessionId": session_id,
+        "ttl": int(time.time()) + MEMORY_PENDING_TTL_SECONDS,
+    })
+
+
+def consume_pending_memory(user_id):
+    # Atomic consume-before-write; repeated YesIntent cannot write twice.
+    response = table.delete_item(
+        Key={"userId": pending_memory_key(user_id)}, ReturnValues="ALL_OLD",
+    )
+    return response.get("Attributes") or {}
+
+
+def handle_stage_memory(event, spoken_fact):
+    user_id = ((event.get("session") or {}).get("user") or {}).get("userId")
+    session_id = (event.get("session") or {}).get("sessionId")
+    if not memory_write_authorised(user_id):
+        return build_response("Saving new Engram memories is disabled for this Alexa account.")
+    if not isinstance(session_id, str) or not session_id:
+        return build_response("Please reopen Nexus before saving a memory.")
+    if not isinstance(spoken_fact, str):
+        return build_response("What fact should I remember?")
+    fact = " ".join(spoken_fact.strip().split())
+    if (len(fact) < 8 or len(fact) > 400
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in fact)):
+        return build_response("Please keep the fact between eight and four hundred characters.")
+    try:
+        store_pending_memory(user_id, session_id, fact)
+    except Exception as error:
+        logger.warning("Memory confirmation unavailable: %s", type(error).__name__)
+        return build_response("I couldn't prepare that memory. Nothing was saved.")
+    return build_response(
+        "I heard: " + fact + ". Should I save that to Engram? Say yes or no.",
+        reprompt="Should I save that memory to Engram? Say yes or no.",
+    )
+
+
+def write_engram_memory(fact):
+    credentials = get_aws_credentials()
+    key = credentials.get("ENGRAM_WRITE_API_KEY")
+    if not isinstance(key, str) or not key:
+        raise RuntimeError("engram_write_key_missing")
+    endpoint = urlparse(ENGRAM_URL)
+    if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.username
+            or endpoint.password or endpoint.path not in ("", "/")
+            or endpoint.query or endpoint.fragment):
+        raise RuntimeError("invalid_engram_url")
+    headers = {
+        "Authorization": "Bearer " + key,
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "NexusAlexaMemoryWrite/1.0",
+    }
+    cf_id = credentials.get("ENGRAM_CF_ACCESS_CLIENT_ID")
+    cf_secret = credentials.get("ENGRAM_CF_ACCESS_CLIENT_SECRET")
+    if bool(cf_id) != bool(cf_secret):
+        raise RuntimeError("engram_access_credentials_incomplete")
+    if cf_id:
+        headers["CF-Access-Client-Id"] = cf_id
+        headers["CF-Access-Client-Secret"] = cf_secret
+    body = json.dumps({
+        "title": fact[:90],
+        "content": fact,
+        "memory_type": "general",
+        "source_type": "alexa_voice",
+        "metadata": {"origin": "nexus_alexa", "confirmed_by_voice": True},
+    }, separators=(",", ":")).encode("utf-8")
+    request = urllib.request.Request(
+        ENGRAM_URL + "/api/v1/memories", data=body, headers=headers, method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=ENGRAM_TIMEOUT_SECONDS) as response:
+        if response.status != 201:
+            raise RuntimeError("engram_write_unexpected_status")
+        data = response.read(8193)
+        if len(data) > 8192:
+            raise RuntimeError("engram_write_response_too_large")
+    result = json.loads(data.decode("utf-8"))
+    if not isinstance(result, dict) or not isinstance(result.get("id"), str):
+        raise RuntimeError("engram_write_invalid_result")
+    return result["id"]
+
+
+def handle_memory_confirmation(event, confirmed):
+    user_id = ((event.get("session") or {}).get("user") or {}).get("userId")
+    session_id = (event.get("session") or {}).get("sessionId")
+    if not memory_write_authorised(user_id):
+        return build_response("No memory is awaiting confirmation.")
+    try:
+        pending = consume_pending_memory(user_id)
+    except Exception as error:
+        logger.warning("Memory confirmation unavailable: %s", type(error).__name__)
+        return build_response("I couldn't verify your confirmation. Nothing was saved.")
+    fact, expires = pending.get("fact"), pending.get("ttl")
+    # boto3 DynamoDB Table returns Number attributes as decimal.Decimal, not int.
+    # Reject unrecognised or non-integral numbers before comparing timestamps.
+    valid_ttl = (
+        (type(expires) is int or isinstance(expires, Decimal))
+        and (not isinstance(expires, Decimal) or expires.is_finite())
+        and expires == int(expires)
+        and int(expires) > int(time.time())
+    )
+    if not isinstance(fact, str) or not valid_ttl or pending.get("sessionId") != session_id:
+        logger.info(
+            "Pending memory confirmation rejected (present=%s, ttl_valid=%s, same_session=%s)",
+            bool(pending), valid_ttl, bool(pending) and pending.get("sessionId") == session_id,
+        )
+        return build_response("There isn't a current memory waiting for confirmation.")
+    if not confirmed:
+        return build_response("Cancelled. I haven't saved that memory.")
+    try:
+        write_engram_memory(fact)
+        return build_response("Saved that fact to your Engram project.")
+    except Exception as error:
+        logger.warning("Engram memory write failed: %s", type(error).__name__)
+        return build_response(
+            "I couldn't confirm whether Engram saved the memory. "
+            "Check the Engram dashboard before trying again.",
+        )
+
+
 def normalise_host(value):
     return re.sub(r"[^a-z0-9]", "", value.lower())
 
 
-def speak_single_host(result, target):
+def speak_single_host(result, target, focus=None):
     """Describe a host only after matching it to the trusted returned inventory."""
     hosts = result.get("hosts") if isinstance(result, dict) else None
     if not isinstance(hosts, list) or not 1 <= len(hosts) <= 8:
@@ -384,6 +526,8 @@ def speak_single_host(result, target):
         return label + " is not configured for monitoring."
     if host["reachability"] == "unavailable":
         return label + " could not be checked. That does not mean it is offline."
+    if focus is not None:
+        return speak_host_detail(host, focus)
     parts = [label + " responded to monitoring."]
     metrics = host.get("metrics")
     if isinstance(metrics, dict):
@@ -421,24 +565,78 @@ def speak_single_host(result, target):
     return " ".join(parts)[:900]
 
 
-def handle_start_server_job(user_id, spoken_name):
+def speak_host_detail(host, focus):
+    label = host["label"]
+    if focus not in ALLOWED_HOST_DETAILS:
+        return "That monitoring check is not supported."
+    checks = host.get("checks")
+    if not isinstance(checks, dict):
+        return label + " did not provide application check details."
+    key = {"gpus": "gpus", "docker": "docker", "ollama": "ollama",
+           "kubernetes": "k3s", "grafana": "grafana"}[focus]
+    check = checks.get(key)
+    if not isinstance(check, dict):
+        return label + " is not configured to report " + focus + "."
+    status = check.get("status")
+    if status == "unavailable":
+        return label + " could not check " + focus + ". That doesn't prove it's down."
+    if status == "warning":
+        return label + " reports a warning for " + focus + "."
+    if status != "ok":
+        return label + " returned an unknown status for " + focus + "."
+    if focus == "gpus":
+        devices = check.get("devices")
+        if not isinstance(devices, list) or not devices:
+            return label + " reported no GPU details."
+        lines = [label + " reports " + str(len(devices)) + " GPUs."]
+        for index, raw in enumerate(devices[:2], 1):
+            if not isinstance(raw, str):
+                continue
+            fields = [s.strip() for s in raw.split(",")]
+            if len(fields) >= 4:
+                name = re.sub(r"[^a-zA-Z0-9 ._-]", "", fields[0])[:48] or "GPU"
+                used, total, util = fields[1:4]
+                if all(re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", x) for x in (used,total,util)):
+                    lines.append(
+                        "GPU " + str(index) + ", " + name +
+                        ", memory " + used + " of " + total + " megabytes, utilisation " + util + " percent."
+                    )
+        return " ".join(lines)[:850]
+    if focus == "docker":
+        count = check.get("running_count")
+        if type(count) is int and 0 <= count <= 10000:
+            return label + " has " + str(count) + " running Docker containers."
+        return label + " Docker check responded, but the container count is unavailable."
+    if focus == "kubernetes":
+        nodes = check.get("nodes")
+        if not isinstance(nodes, list) or not nodes:
+            return label + " Kubernetes check responded without node details."
+        ready = sum(isinstance(n,dict) and n.get("ready")=="True" for n in nodes)
+        return label + " Kubernetes reports " + str(ready) + " ready nodes out of " + str(len(nodes)) + "."
+    return label + " reports that " + focus + " is responding."
+
+
+def handle_start_server_job(user_id, spoken_name, focus=None):
     if not isinstance(spoken_name, str) or not HOST_SLOT_RE.fullmatch(spoken_name.strip()):
         return build_response("Say a configured server name, such as DarkMatter.")
     target = spoken_name.strip()
+    if focus is not None and focus not in ALLOWED_HOST_DETAILS:
+        return build_response("That monitoring detail is not enabled.")
     try:
         response = nexus_job_request("POST", "/v1/jobs", {"tool": "homelab.summary", "args": {}})
         job_id = response.get("job_id", "")
         if response.get("ok") is not True or not isinstance(job_id, str) or not JOB_ID_RE.fullmatch(job_id):
             raise RuntimeError("invalid_job")
-        remember_job(user_id, job_id, target=target)
-        return build_response("I've started a monitoring check for " + target +
+        remember_job(user_id, job_id, target=target, focus=focus)
+        detail = (" for " + focus) if focus else ""
+        return build_response("I've started a monitoring check for " + target + detail +
                               ". Ask for the result of my last check.")
     except Exception as error:
         logger.warning("Server check unavailable: %s", type(error).__name__)
         return build_response("I couldn't start that server check. Try again shortly.")
 
 
-def remember_job(user_id, job_id, target=None):
+def remember_job(user_id, job_id, target=None, focus=None):
     if not JOB_ID_RE.fullmatch(job_id):
         raise RuntimeError("invalid_job_id")
     # Separate DynamoDB row, so existing conversation PutItem cannot erase job tracking.
@@ -450,6 +648,8 @@ def remember_job(user_id, job_id, target=None):
     }
     if target is not None:
         item["target"] = target
+    if focus in ALLOWED_HOST_DETAILS:
+        item["focus"] = focus
     table.put_item(Item=item)
 
 
@@ -469,6 +669,24 @@ def latest_job_target(user_id):
         return None
     target = item.get("target")
     return target if isinstance(target, str) and HOST_SLOT_RE.fullmatch(target) else None
+
+
+def latest_job_focus(user_id):
+    result = table.get_item(Key={"userId": "nexus-job:" + user_id})
+    item = result.get("Item") or {}
+    return item.get("focus") if item.get("focus") in ALLOWED_HOST_DETAILS else None
+
+
+def handle_start_detail_job(user_id, focus):
+    if focus not in ALLOWED_HOST_DETAILS:
+        return build_response("That monitoring detail is not enabled.")
+    result = table.get_item(Key={"userId": "nexus-job:" + user_id})
+    item = result.get("Item") or {}
+    target = item.get("target")
+    recent = int(time.time()) - int(item.get("updatedAt") or 0) <= 600
+    if not recent or not isinstance(target, str) or not HOST_SLOT_RE.fullmatch(target):
+        return build_response("Which server? First say check Dark Matter, Calisto, Blackwall or Pocket Oracle.")
+    return handle_start_server_job(user_id, target, focus=focus)
 
 
 def handle_start_health_job(user_id):
@@ -580,7 +798,10 @@ def handle_check_job(user_id):
         result = job.get("result") or {}
         if job.get("tool") == "homelab.summary":
             target = latest_job_target(user_id)
-            return build_response(speak_single_host(result, target) if target else speak_homelab_summary(result))
+            return build_response(
+                speak_single_host(result, target, focus=latest_job_focus(user_id))
+                if target else speak_homelab_summary(result)
+            )
         services = result.get("services") or []
         allowed_names = {
             "hermes-gateway.service": "Hermes gateway",
@@ -605,6 +826,13 @@ def handle_intent(event):
     name = intent.get("name", "")
     user_id = get_user_id(event)
 
+    if name == "SaveMemoryIntent":
+        fact = ((intent.get("slots") or {}).get("fact") or {}).get("value", "")
+        return handle_stage_memory(event, fact)
+    if name == "AMAZON.YesIntent":
+        return handle_memory_confirmation(event, confirmed=True)
+    if name == "AMAZON.NoIntent":
+        return handle_memory_confirmation(event, confirmed=False)
     if name == "RecallMemoryIntent":
         topic = ((intent.get("slots") or {}).get("topic") or {}).get("value", "")
         return handle_recall_memory(user_id, topic)
@@ -618,6 +846,25 @@ def handle_intent(event):
     }
     if name in fixed_hosts:
         return handle_start_server_job(user_id, fixed_hosts[name])
+    detail_intents = {
+        "GPUsFollowupIntent": "gpus",
+        "DockerFollowupIntent": "docker",
+        "OllamaFollowupIntent": "ollama",
+        "KubernetesFollowupIntent": "kubernetes",
+        "GrafanaFollowupIntent": "grafana",
+    }
+    if name in detail_intents:
+        return handle_start_detail_job(user_id, detail_intents[name])
+    targeted_detail_intents = {
+        "DarkMatterGPUIntent": ("darkmatter", "gpus"),
+        "DarkMatterOllamaIntent": ("darkmatter", "ollama"),
+        "BlackwallDockerIntent": ("blackwall", "docker"),
+        "CalistoKubernetesIntent": ("calisto", "kubernetes"),
+        "CalistoGrafanaIntent": ("calisto", "grafana"),
+    }
+    if name in targeted_detail_intents:
+        target, detail = targeted_detail_intents[name]
+        return handle_start_server_job(user_id, target, focus=detail)
     if name == "ServerStatusIntent":
         slot = ((intent.get("slots") or {}).get("server") or {})
         server = slot.get("value", "")

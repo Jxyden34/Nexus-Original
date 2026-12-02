@@ -7,10 +7,14 @@
 | v1.2.0 | Released, tested in one deployment | Read-only host monitoring and Alexa reporting |
 | v1.3.0 | In development | Generic, locally configurable host inventory and dynamic voice summaries |
 | v1.4.0 | Planned | Monitoring thresholds, detailed diagnostics, dashboards and alerts |
-| v1.5.0 | Planned | Optional long-term memory adapter with user-scoped controls |
+| v1.5.0 | Feature preview | Opt-in, voice-confirmed Engram writes and contextual follow-up monitoring (stacked on PR #2; not live verified) |
 | v1.6.0 | Planned | Optional smart-home adapters with explicit permissions |
 | Later | Ideas | Developer CI integrations, plug-in system, multi-user controls |
 
 The v1.3 candidate removes assumptions about host names and roles. Owners choose up to eight approved hosts and fixed probes through a local configuration file. Stable release requires on-device tests, AWS regression checks and a successful physical Alexa job.
 
 Development process: issue → branch → tests → pull request → review → merge → deliberate deployment → version tag. CI alone cannot verify live AWS, Alexa, Cloudflare or SSH behaviour.
+
+## v1.5 feature preview
+
+See [Conversational memory and host follow-ups](V1.5-CONVERSATIONAL-MEMORY.md). The experimental release is disabled for Engram writes unless the owner explicitly configures a separate project-scoped write key and ENGRAM_WRITE_ENABLED=true; a matching Alexa user ID plus a short-lived in-session yes/no confirmation are also required. It does not alter server state or support unsupervised agents. Full Alexa and cloud tests are still required.

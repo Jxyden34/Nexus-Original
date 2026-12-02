@@ -125,6 +125,138 @@
           ]
         },
         {
+          "name": "SaveMemoryIntent",
+          "slots": [
+            {
+              "name": "fact",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "remember that {fact}",
+            "please remember that {fact}",
+            "save a memory that {fact}",
+            "make a note that {fact}",
+            "write a memory that {fact}",
+            "add to engram that {fact}",
+            "remember this fact {fact}"
+          ]
+        },
+        {
+          "name": "GPUsFollowupIntent",
+          "samples": [
+            "what about the gpus",
+            "and the gpus",
+            "check the gpus",
+            "how are the gpus",
+            "check the graphics cards",
+            "what about the graphics cards",
+            "what about gpu usage"
+          ]
+        },
+        {
+          "name": "DockerFollowupIntent",
+          "samples": [
+            "what about docker",
+            "check docker",
+            "check the containers",
+            "how is docker doing",
+            "and the docker containers",
+            "what about the containers",
+            "how many docker containers are running"
+          ]
+        },
+        {
+          "name": "OllamaFollowupIntent",
+          "samples": [
+            "what about ollama",
+            "check ollama",
+            "is ollama running",
+            "how is ollama doing",
+            "and ollama",
+            "what is ollama doing",
+            "check the local models"
+          ]
+        },
+        {
+          "name": "KubernetesFollowupIntent",
+          "samples": [
+            "what about kubernetes",
+            "check kubernetes",
+            "check the cluster",
+            "how is kubernetes doing",
+            "what about k three s",
+            "check k three s",
+            "are the kubernetes nodes ready"
+          ]
+        },
+        {
+          "name": "GrafanaFollowupIntent",
+          "samples": [
+            "what about grafana",
+            "check grafana",
+            "is grafana running",
+            "how is grafana doing",
+            "and grafana",
+            "what is grafana doing",
+            "check my grafana"
+          ]
+        },
+        {
+          "name": "DarkMatterGPUIntent",
+          "samples": [
+            "check the gpus on dark matter",
+            "how are the gpus on dark matter",
+            "what is dark matter gpu usage",
+            "show dark matter gpu status",
+            "check dark matter graphics cards"
+          ]
+        },
+        {
+          "name": "DarkMatterOllamaIntent",
+          "samples": [
+            "check ollama on dark matter",
+            "is ollama running on dark matter",
+            "what is dark matter ollama status",
+            "how is ollama on dark matter"
+          ]
+        },
+        {
+          "name": "BlackwallDockerIntent",
+          "samples": [
+            "check docker on black wall",
+            "how is docker on blackwall",
+            "how many containers on blackwall",
+            "check black wall containers"
+          ]
+        },
+        {
+          "name": "CalistoKubernetesIntent",
+          "samples": [
+            "check kubernetes on calisto",
+            "how is kubernetes on calisto",
+            "check calisto cluster",
+            "check k three s on calisto"
+          ]
+        },
+        {
+          "name": "CalistoGrafanaIntent",
+          "samples": [
+            "check grafana on calisto",
+            "how is grafana on calisto",
+            "is calisto grafana running",
+            "check calisto grafana"
+          ]
+        },
+        {
+          "name": "AMAZON.YesIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NoIntent",
+          "samples": []
+        },
+        {
           "name": "ClearHistoryIntent",
           "samples": [
             "clear conversation history",
