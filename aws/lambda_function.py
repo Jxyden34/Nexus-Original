@@ -12,6 +12,7 @@ import logging
 import re
 import os
 import time
+from decimal import Decimal
 import urllib.error
 import urllib.request
 from urllib.parse import urlparse
@@ -466,8 +467,19 @@ def handle_memory_confirmation(event, confirmed):
         logger.warning("Memory confirmation unavailable: %s", type(error).__name__)
         return build_response("I couldn't verify your confirmation. Nothing was saved.")
     fact, expires = pending.get("fact"), pending.get("ttl")
-    if (not isinstance(fact, str) or not isinstance(expires, int)
-            or expires <= int(time.time()) or pending.get("sessionId") != session_id):
+    # boto3 DynamoDB Table returns Number attributes as decimal.Decimal, not int.
+    # Reject unrecognised or non-integral numbers before comparing timestamps.
+    valid_ttl = (
+        (type(expires) is int or isinstance(expires, Decimal))
+        and (not isinstance(expires, Decimal) or expires.is_finite())
+        and expires == int(expires)
+        and int(expires) > int(time.time())
+    )
+    if not isinstance(fact, str) or not valid_ttl or pending.get("sessionId") != session_id:
+        logger.info(
+            "Pending memory confirmation rejected (present=%s, ttl_valid=%s, same_session=%s)",
+            bool(pending), valid_ttl, bool(pending) and pending.get("sessionId") == session_id,
+        )
         return build_response("There isn't a current memory waiting for confirmation.")
     if not confirmed:
         return build_response("Cancelled. I haven't saved that memory.")
