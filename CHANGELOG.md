@@ -1,28 +1,31 @@
 # Changelog
 
-All changes follow semantic-style `vMAJOR.MINOR.PATCH` tags. Dates below are milestones observed on **2 December 2026**; exact Git commit times reflect repository preparation, not original production installation times.
+Tagged releases follow semantic-style version numbers. The v1.0 to v1.2 entries describe verified work in the original development environment.
 
-## [v1.2.0] - 2026-12-02
+## Unreleased: v1.3 development
 
-- Added fixed read-only homelab probes for PocketOracle, DarkMatter, Blackwall and Calisto.
-- Added per-host metrics and optional GPU, Ollama, Docker, K3s and Grafana checks.
-- Added `StartHomelabJobIntent` and grounded Alexa summary retrieval.
-- Corrected SSH client invocation to use `-F ~/.ssh/config` when a systemd-shipped global config was rejected under user services.
-- Verified local background job reported all four machines `online` and Echo spoke the summary.
-- Removed retired Earth, Orion and Neptune from the monitoring allowlist.
+- Added locally configurable monitoring inventory with safe aliases, friendly labels and optional read-only check profiles.
+- Updated Alexa summaries to report any supported inventory size instead of exactly four named machines.
+- Added a new v1.3 installation stage, example configuration, offline tests and migration notes.
+- Updated README and documentation for reuse on different self-hosted systems.
+- Added GitHub Actions baseline CI checks and a generic encrypted backup helper.
+- **Not yet live-verified or tagged as a stable release.**
 
-## [v1.1.0] - 2026-12-02
+## v1.2.0: 2026-12-02
 
-- Added local `nexus-core` restricted tool router (8770).
-- Added SQLite-backed `nexus-queue` and worker (8771).
-- Added authenticated `nexus-edge` gateway (8772) and Cloudflare Service Auth jobs route.
-- Added Alexa health-job submission/status intents.
-- Fixed conflicting curl flags in Stage 3 test and startup readiness checks in Stage 4 test.
-- Verified local API security, persistence, Gateway and Echo job execution.
+- Implemented read-only metrics, Docker, NVIDIA, Ollama, Kubernetes, Grafana and systemd checks for the original fixed development inventory.
+- Added voice-triggered host-monitoring jobs and spoken results.
+- Fixed OpenSSH under systemd by using a known per-user SSH configuration.
+- Verified all four originally configured hosts through the worker and Alexa skill.
 
-## [v1.0.0] - 2026-12-02
+## v1.1.0: 2026-12-02
 
-- Integrated Alexa custom skill with Hermes Agent on PocketOracle via AWS Lambda and Cloudflare Access.
-- Created Nexus identity, launch response and short-term DynamoDB memory.
-- Tested voice conversations on a physical Echo.
-- Added encrypted local backup procedure.
+- Added authenticated Core tool router, SQLite job queue, worker and separate Edge gateway.
+- Added Cloudflare Access Service Auth integration and Alexa job intents.
+- Verified job persistence, tool restrictions and voice job retrieval.
+
+## v1.0.0: 2026-12-02
+
+- Added AWS Lambda conversational integration with Hermes Agent via Alexa and Cloudflare.
+- Added Nexus persona and DynamoDB short-term conversation history.
+- Verified voice conversations on a physical Echo.

@@ -1,26 +1,25 @@
-# Security policy and operational boundaries
+# Security policy
 
-**Do not publish live infrastructure secrets.** Files that must never be committed include:
+Nexus is currently designed for trusted, self-hosted deployments. Do not publish unrestricted endpoints or expose a private homelab to arbitrary Alexa users.
 
-- `~/.hermes/.env` and `~/.config/nexus/core.env`, `edge.env`
-- Cloudflare service token Client IDs and Secrets, Hermes bearer tokens, SSH private keys
-- AWS Secrets Manager plaintext, Lambda environment secrets, GPG backup passphrases
-- Backup archives, job SQLite DB, private host inventory and public IP addresses
+## Credentials
 
-## Known action
+Never commit or share live environment files, AWS secrets, Cloudflare tokens, API bearer tokens, SSH private keys, host inventories with internal network information, SQLite databases or encrypted backup archives.
 
-An active Nexus Edge token was pasted into a chat during development. **Rotate it before treating this deployment as hardened.** Update `NEXUS_EDGE_TOKEN` in PocketOracle Edge env and the AWS secret, restart Edge and refresh Lambda warm instances/configuration, then verify both voice job types still work. Do not reuse that token.
+If a secret was ever pasted into a message, log, issue or repository, **rotate it** and update every consumer. Keep the new secret out of Git.
 
-Cloudflare Access alone doesn't prevent direct LAN connections to a LAN-bound `nexus-edge`; use network firewall restrictions for trusted connector hosts. The Edge also requires its independent token for job operations. Avoid any Internet router port forwarding to the private service.
+## Architecture controls
 
-The `nexus-core` and `nexus-queue` services must remain bound to loopback. Workers execute only fixed, allowlisted tools with bounded input arguments. Avoid using powerful personal SSH accounts for routine monitoring; prefer `monitor`-only accounts and no sudo/Docker control permissions.
+- Core and Queue should bind to loopback.
+- Edge should require a dedicated high-entropy bearer token and be reachable only from an approved tunnel/origin path.
+- Cloudflare Access should use scoped Service Auth for machine-to-machine calls.
+- Voice requests must only invoke explicitly allowlisted tools; they do not supply raw SSH commands or host targets.
+- Monitoring SSH uses strict host-key validation, BatchMode and no forwarding.
+- Monitoring users should have minimal privileges. Docker group access can effectively grant root-level control.
+- Restarts, deployments, destructive actions and arbitrary commands are not part of the current voice tool allowlist.
 
-Alexa should **not** directly trigger service restarts, deployments, credential updates, data deletion or arbitrary shell commands. Add separate out-of-band confirmation and audit controls before future write operations.
-
-Cloudflare Bot Fight Mode was involved in an AWS request challenge during initial setup. Do not permanently weaken zone-wide bot protection merely to make the skill work; use supported service authentication and a verified deployment path.
-
-Public skill release additionally needs abuse controls, access separation per user, user data retention/deletion process, and a policy accurately explaining Alexa/AWS/Cloudflare processing.
+Public or multi-user deployments need more complete authentication, authorisation, rate limiting, separation of data, privacy review and audit trails.
 
 ## Reporting
 
-Use a private security advisory on the repository for vulnerabilities; do not include keys or sensitive logs in public issues.
+Please report security vulnerabilities through a private GitHub security advisory. Redact confidential logs before sending them.

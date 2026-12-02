@@ -1,19 +1,21 @@
-# Contributing and releasing Nexus
+# Contributing to Nexus
 
-Use one PR per feature or fix. Branch from `main` using names such as `feat/v1.3-metrics` or `fix/ssh-systemd`. Update the related code, docs, `CHANGELOG.md`, tests and the expected status in `docs/ROADMAP.md`.
+Nexus welcomes bug fixes, portable deployment improvements, tests and documentation. Changes to security-sensitive components need careful review.
 
-Run before opening a PR:
+1. Open an issue explaining the use case and proposed permissions.
+2. Branch from main and make a small, focused change.
+3. Add regression tests and update docs/CHANGELOG as needed.
+4. Run the available offline checks and open a pull request.
+5. Treat deployment to a live Nexus host as a separate, explicit operation.
 
-```bash
+~~~bash
 python3 scripts/validate_repo.py
 python3 aws/test_lambda.py
-bash -n scripts/backup-pocketoracle.sh
-```
+python3 stages/v1.3/test_generic.py
+~~~
 
-Local service integration tests require running PocketOracle services and intentionally are not part of GitHub Actions. Document actual on-device test output in the PR without tokens or addresses.
+Live SSH, cloud and voice tests cannot be fully reproduced in GitHub Actions. Describe real test evidence in the PR without printing private DNS names or credentials. A passing mock suite alone does not justify a stable release.
 
-CI validates syntax, example files, static secret patterns and mocked Lambda behaviour. Passing CI is necessary but not sufficient for a live deployment. Deployments are explicit, and tagged releases must record observed test results.
+Any new tool that can write files, restart services, change cloud resources or execute remote commands needs an independent least-privilege and confirmation design.
 
-After merging, create and push a signed or annotated tag `v1.2.1`, `v1.3.0`, etc. New versions are not continuously deployed or worked on in the background unless someone explicitly configures that process.
-
-No licence has been granted by default. Choose a licence separately if you want external reuse and verify compatibility with dependencies.
+Nexus's original code is [MIT licensed](LICENSE). Include only code that you own or are authorised to redistribute. Other projects keep their own licences.
