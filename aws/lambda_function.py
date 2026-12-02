@@ -608,8 +608,29 @@ def handle_intent(event):
     if name == "RecallMemoryIntent":
         topic = ((intent.get("slots") or {}).get("topic") or {}).get("value", "")
         return handle_recall_memory(user_id, topic)
+    # Fixed, no-slot utterances bypass custom-slot speech recognition for the
+    # four standard hosts; all routes use the same approved monitoring job.
+    fixed_hosts = {
+        "DarkMatterStatusIntent": "darkmatter",
+        "PocketOracleStatusIntent": "pocketoracle",
+        "BlackwallStatusIntent": "blackwall",
+        "CalistoStatusIntent": "calisto",
+    }
+    if name in fixed_hosts:
+        return handle_start_server_job(user_id, fixed_hosts[name])
     if name == "ServerStatusIntent":
-        server = ((intent.get("slots") or {}).get("server") or {}).get("value", "")
+        slot = ((intent.get("slots") or {}).get("server") or {})
+        server = slot.get("value", "")
+        # Canonical slot resolution helps with alternative pronunciations.
+        resolutions = (slot.get("resolutions") or {}).get("resolutionsPerAuthority") or []
+        for authority in resolutions:
+            if authority.get("status", {}).get("code") == "ER_SUCCESS_MATCH":
+                values = authority.get("values") or []
+                if values and isinstance(values[0], dict):
+                    resolved_id = (values[0].get("value") or {}).get("id")
+                    if resolved_id in {"pocketoracle","darkmatter","blackwall","calisto"}:
+                        server = resolved_id
+                        break
         return handle_start_server_job(user_id, server)
     if name == "StartHealthJobIntent":
         return handle_start_health_job(user_id)
