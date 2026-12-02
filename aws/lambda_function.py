@@ -584,7 +584,7 @@ def speak_host_detail(host, focus):
             if len(fields) >= 4:
                 name = re.sub(r"[^a-zA-Z0-9 ._-]", "", fields[0])[:48] or "GPU"
                 used, total, util = fields[1:4]
-                if all(re.fullmatch(r"[0-9]+(?:\\.[0-9]+)?", x) for x in (used,total,util)):
+                if all(re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", x) for x in (used,total,util)):
                     lines.append(
                         "GPU " + str(index) + ", " + name +
                         ", memory " + used + " of " + total + " megabytes, utilisation " + util + " percent."
