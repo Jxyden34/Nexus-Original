@@ -486,7 +486,7 @@ def normalise_host(value):
     return re.sub(r"[^a-z0-9]", "", value.lower())
 
 
-def speak_single_host(result, target):
+def speak_single_host(result, target, focus=None):
     """Describe a host only after matching it to the trusted returned inventory."""
     hosts = result.get("hosts") if isinstance(result, dict) else None
     if not isinstance(hosts, list) or not 1 <= len(hosts) <= 8:
@@ -514,6 +514,8 @@ def speak_single_host(result, target):
         return label + " is not configured for monitoring."
     if host["reachability"] == "unavailable":
         return label + " could not be checked. That does not mean it is offline."
+    if focus is not None:
+        return speak_host_detail(host, focus)
     parts = [label + " responded to monitoring."]
     metrics = host.get("metrics")
     if isinstance(metrics, dict):
@@ -551,24 +553,78 @@ def speak_single_host(result, target):
     return " ".join(parts)[:900]
 
 
-def handle_start_server_job(user_id, spoken_name):
+def speak_host_detail(host, focus):
+    label = host["label"]
+    if focus not in ALLOWED_HOST_DETAILS:
+        return "That monitoring check is not supported."
+    checks = host.get("checks")
+    if not isinstance(checks, dict):
+        return label + " did not provide application check details."
+    key = {"gpus": "gpus", "docker": "docker", "ollama": "ollama",
+           "kubernetes": "k3s", "grafana": "grafana"}[focus]
+    check = checks.get(key)
+    if not isinstance(check, dict):
+        return label + " is not configured to report " + focus + "."
+    status = check.get("status")
+    if status == "unavailable":
+        return label + " could not check " + focus + ". That doesn't prove it's down."
+    if status == "warning":
+        return label + " reports a warning for " + focus + "."
+    if status != "ok":
+        return label + " returned an unknown status for " + focus + "."
+    if focus == "gpus":
+        devices = check.get("devices")
+        if not isinstance(devices, list) or not devices:
+            return label + " reported no GPU details."
+        lines = [label + " reports " + str(len(devices)) + " GPUs."]
+        for index, raw in enumerate(devices[:2], 1):
+            if not isinstance(raw, str):
+                continue
+            fields = [s.strip() for s in raw.split(",")]
+            if len(fields) >= 4:
+                name = re.sub(r"[^a-zA-Z0-9 ._-]", "", fields[0])[:48] or "GPU"
+                used, total, util = fields[1:4]
+                if all(re.fullmatch(r"[0-9]+(?:\\.[0-9]+)?", x) for x in (used,total,util)):
+                    lines.append(
+                        "GPU " + str(index) + ", " + name +
+                        ", memory " + used + " of " + total + " megabytes, utilisation " + util + " percent."
+                    )
+        return " ".join(lines)[:850]
+    if focus == "docker":
+        count = check.get("running_count")
+        if type(count) is int and 0 <= count <= 10000:
+            return label + " has " + str(count) + " running Docker containers."
+        return label + " Docker check responded, but the container count is unavailable."
+    if focus == "kubernetes":
+        nodes = check.get("nodes")
+        if not isinstance(nodes, list) or not nodes:
+            return label + " Kubernetes check responded without node details."
+        ready = sum(isinstance(n,dict) and n.get("ready")=="True" for n in nodes)
+        return label + " Kubernetes reports " + str(ready) + " ready nodes out of " + str(len(nodes)) + "."
+    return label + " reports that " + focus + " is responding."
+
+
+def handle_start_server_job(user_id, spoken_name, focus=None):
     if not isinstance(spoken_name, str) or not HOST_SLOT_RE.fullmatch(spoken_name.strip()):
         return build_response("Say a configured server name, such as DarkMatter.")
     target = spoken_name.strip()
+    if focus is not None and focus not in ALLOWED_HOST_DETAILS:
+        return build_response("That monitoring detail is not enabled.")
     try:
         response = nexus_job_request("POST", "/v1/jobs", {"tool": "homelab.summary", "args": {}})
         job_id = response.get("job_id", "")
         if response.get("ok") is not True or not isinstance(job_id, str) or not JOB_ID_RE.fullmatch(job_id):
             raise RuntimeError("invalid_job")
-        remember_job(user_id, job_id, target=target)
-        return build_response("I've started a monitoring check for " + target +
+        remember_job(user_id, job_id, target=target, focus=focus)
+        detail = (" for " + focus) if focus else ""
+        return build_response("I've started a monitoring check for " + target + detail +
                               ". Ask for the result of my last check.")
     except Exception as error:
         logger.warning("Server check unavailable: %s", type(error).__name__)
         return build_response("I couldn't start that server check. Try again shortly.")
 
 
-def remember_job(user_id, job_id, target=None):
+def remember_job(user_id, job_id, target=None, focus=None):
     if not JOB_ID_RE.fullmatch(job_id):
         raise RuntimeError("invalid_job_id")
     # Separate DynamoDB row, so existing conversation PutItem cannot erase job tracking.
@@ -580,6 +636,8 @@ def remember_job(user_id, job_id, target=None):
     }
     if target is not None:
         item["target"] = target
+    if focus in ALLOWED_HOST_DETAILS:
+        item["focus"] = focus
     table.put_item(Item=item)
 
 
@@ -599,6 +657,24 @@ def latest_job_target(user_id):
         return None
     target = item.get("target")
     return target if isinstance(target, str) and HOST_SLOT_RE.fullmatch(target) else None
+
+
+def latest_job_focus(user_id):
+    result = table.get_item(Key={"userId": "nexus-job:" + user_id})
+    item = result.get("Item") or {}
+    return item.get("focus") if item.get("focus") in ALLOWED_HOST_DETAILS else None
+
+
+def handle_start_detail_job(user_id, focus):
+    if focus not in ALLOWED_HOST_DETAILS:
+        return build_response("That monitoring detail is not enabled.")
+    result = table.get_item(Key={"userId": "nexus-job:" + user_id})
+    item = result.get("Item") or {}
+    target = item.get("target")
+    recent = int(time.time()) - int(item.get("updatedAt") or 0) <= 600
+    if not recent or not isinstance(target, str) or not HOST_SLOT_RE.fullmatch(target):
+        return build_response("Which server? First say check Dark Matter, Calisto, Blackwall or Pocket Oracle.")
+    return handle_start_server_job(user_id, target, focus=focus)
 
 
 def handle_start_health_job(user_id):
@@ -710,7 +786,10 @@ def handle_check_job(user_id):
         result = job.get("result") or {}
         if job.get("tool") == "homelab.summary":
             target = latest_job_target(user_id)
-            return build_response(speak_single_host(result, target) if target else speak_homelab_summary(result))
+            return build_response(
+                speak_single_host(result, target, focus=latest_job_focus(user_id))
+                if target else speak_homelab_summary(result)
+            )
         services = result.get("services") or []
         allowed_names = {
             "hermes-gateway.service": "Hermes gateway",
