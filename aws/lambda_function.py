@@ -41,6 +41,11 @@ ENGRAM_ALLOWED_USER_IDS = frozenset(
     s.strip() for s in os.environ.get("ENGRAM_ALLOWED_USER_IDS", "").split(",") if s.strip()
 )
 
+# Optional voice memory creation. Read-only retrieval remains unaffected.
+ENGRAM_WRITE_ENABLED = os.environ.get("ENGRAM_WRITE_ENABLED", "").strip().lower() == "true"
+MEMORY_PENDING_TTL_SECONDS = 120
+ALLOWED_HOST_DETAILS = frozenset(("gpus", "docker", "ollama", "kubernetes", "grafana"))
+
 
 secrets_client = boto3.client("secretsmanager")
 table = boto3.resource("dynamodb").Table(DYNAMODB_TABLE)
@@ -349,6 +354,131 @@ def handle_recall_memory(user_id, topic):
         logger.warning("Engram recall unavailable: %s", type(error).__name__)
         return build_response(
             "I couldn't retrieve Engram memories right now. Normal Nexus chat still works."
+        )
+
+
+def pending_memory_key(user_id):
+    return "nexus-pending-memory:" + user_id
+
+
+def memory_write_authorised(user_id):
+    return bool(
+        ENGRAM_WRITE_ENABLED and ENGRAM_URL and
+        isinstance(user_id, str) and user_id not in ("", "anonymous-test")
+        and user_id in ENGRAM_ALLOWED_USER_IDS
+    )
+
+
+def store_pending_memory(user_id, session_id, fact):
+    table.put_item(Item={
+        "userId": pending_memory_key(user_id),
+        "fact": fact,
+        "sessionId": session_id,
+        "ttl": int(time.time()) + MEMORY_PENDING_TTL_SECONDS,
+    })
+
+
+def consume_pending_memory(user_id):
+    # Atomic consume-before-write; repeated YesIntent cannot write twice.
+    response = table.delete_item(
+        Key={"userId": pending_memory_key(user_id)}, ReturnValues="ALL_OLD",
+    )
+    return response.get("Attributes") or {}
+
+
+def handle_stage_memory(event, spoken_fact):
+    user_id = ((event.get("session") or {}).get("user") or {}).get("userId")
+    session_id = (event.get("session") or {}).get("sessionId")
+    if not memory_write_authorised(user_id):
+        return build_response("Saving new Engram memories is disabled for this Alexa account.")
+    if not isinstance(session_id, str) or not session_id:
+        return build_response("Please reopen Nexus before saving a memory.")
+    if not isinstance(spoken_fact, str):
+        return build_response("What fact should I remember?")
+    fact = " ".join(spoken_fact.strip().split())
+    if (len(fact) < 8 or len(fact) > 400
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in fact)):
+        return build_response("Please keep the fact between eight and four hundred characters.")
+    try:
+        store_pending_memory(user_id, session_id, fact)
+    except Exception as error:
+        logger.warning("Memory confirmation unavailable: %s", type(error).__name__)
+        return build_response("I couldn't prepare that memory. Nothing was saved.")
+    return build_response(
+        "I heard: " + fact + ". Should I save that to Engram? Say yes or no.",
+        reprompt="Should I save that memory to Engram? Say yes or no.",
+    )
+
+
+def write_engram_memory(fact):
+    credentials = get_aws_credentials()
+    key = credentials.get("ENGRAM_WRITE_API_KEY")
+    if not isinstance(key, str) or not key:
+        raise RuntimeError("engram_write_key_missing")
+    endpoint = urlparse(ENGRAM_URL)
+    if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.username
+            or endpoint.password or endpoint.path not in ("", "/")
+            or endpoint.query or endpoint.fragment):
+        raise RuntimeError("invalid_engram_url")
+    headers = {
+        "Authorization": "Bearer " + key,
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "NexusAlexaMemoryWrite/1.0",
+    }
+    cf_id = credentials.get("ENGRAM_CF_ACCESS_CLIENT_ID")
+    cf_secret = credentials.get("ENGRAM_CF_ACCESS_CLIENT_SECRET")
+    if bool(cf_id) != bool(cf_secret):
+        raise RuntimeError("engram_access_credentials_incomplete")
+    if cf_id:
+        headers["CF-Access-Client-Id"] = cf_id
+        headers["CF-Access-Client-Secret"] = cf_secret
+    body = json.dumps({
+        "title": fact[:90],
+        "content": fact,
+        "memory_type": "general",
+        "source_type": "alexa_voice",
+        "metadata": {"origin": "nexus_alexa", "confirmed_by_voice": True},
+    }, separators=(",", ":")).encode("utf-8")
+    request = urllib.request.Request(
+        ENGRAM_URL + "/api/v1/memories", data=body, headers=headers, method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=ENGRAM_TIMEOUT_SECONDS) as response:
+        if response.status != 201:
+            raise RuntimeError("engram_write_unexpected_status")
+        data = response.read(8193)
+        if len(data) > 8192:
+            raise RuntimeError("engram_write_response_too_large")
+    result = json.loads(data.decode("utf-8"))
+    if not isinstance(result, dict) or not isinstance(result.get("id"), str):
+        raise RuntimeError("engram_write_invalid_result")
+    return result["id"]
+
+
+def handle_memory_confirmation(event, confirmed):
+    user_id = ((event.get("session") or {}).get("user") or {}).get("userId")
+    session_id = (event.get("session") or {}).get("sessionId")
+    if not memory_write_authorised(user_id):
+        return build_response("No memory is awaiting confirmation.")
+    try:
+        pending = consume_pending_memory(user_id)
+    except Exception as error:
+        logger.warning("Memory confirmation unavailable: %s", type(error).__name__)
+        return build_response("I couldn't verify your confirmation. Nothing was saved.")
+    fact, expires = pending.get("fact"), pending.get("ttl")
+    if (not isinstance(fact, str) or not isinstance(expires, int)
+            or expires <= int(time.time()) or pending.get("sessionId") != session_id):
+        return build_response("There isn't a current memory waiting for confirmation.")
+    if not confirmed:
+        return build_response("Cancelled. I haven't saved that memory.")
+    try:
+        write_engram_memory(fact)
+        return build_response("Saved that fact to your Engram project.")
+    except Exception as error:
+        logger.warning("Engram memory write failed: %s", type(error).__name__)
+        return build_response(
+            "I couldn't confirm whether Engram saved the memory. "
+            "Check the Engram dashboard before trying again.",
         )
 
 
