@@ -1,7 +1,7 @@
 {
   "interactionModel": {
     "languageModel": {
-      "invocationName": "nexus",
+      "invocationName": "nexus assistant",
       "intents": [
         {
           "name": "ChatIntent",
@@ -20,6 +20,108 @@
             "remember {query}",
             "what is {query}",
             "how does {query}"
+          ]
+        },
+        {
+          "name": "DarkMatterStatusIntent",
+          "samples": [
+            "check dark matter",
+            "check darkmatter",
+            "check on dark matter",
+            "how is dark matter doing",
+            "how is darkmatter doing",
+            "how is dark matter",
+            "how is darkmatter",
+            "what is dark matter doing",
+            "what is the status of dark matter",
+            "is dark matter online",
+            "is darkmatter online",
+            "tell me about dark matter server",
+            "give me a dark matter status report"
+          ]
+        },
+        {
+          "name": "PocketOracleStatusIntent",
+          "samples": [
+            "check pocket oracle",
+            "check pocketoracle",
+            "check on pocket oracle",
+            "how is pocket oracle doing",
+            "how is pocketoracle doing",
+            "how is pocket oracle",
+            "is pocket oracle online",
+            "give me a pocket oracle status report",
+            "what is the status of pocket oracle"
+          ]
+        },
+        {
+          "name": "BlackwallStatusIntent",
+          "samples": [
+            "check black wall",
+            "check blackwall",
+            "check on black wall",
+            "how is black wall doing",
+            "how is blackwall doing",
+            "how is black wall",
+            "is blackwall online",
+            "what is the status of black wall",
+            "give me a black wall status report"
+          ]
+        },
+        {
+          "name": "CalistoStatusIntent",
+          "samples": [
+            "check calisto",
+            "check callisto",
+            "check on calisto",
+            "how is calisto doing",
+            "how is callisto doing",
+            "how is calisto",
+            "is calisto online",
+            "what is the status of calisto",
+            "give me a calisto status report"
+          ]
+        },
+        {
+          "name": "ServerStatusIntent",
+          "slots": [
+            {
+              "name": "server",
+              "type": "NEXUS_SERVER"
+            }
+          ],
+          "samples": [
+            "check server {server}",
+            "check {server}",
+            "how is {server} doing",
+            "how is {server}",
+            "is {server} online",
+            "give me the status of {server}",
+            "what is happening with {server}"
+          ]
+        },
+        {
+          "name": "RecallMemoryIntent",
+          "slots": [
+            {
+              "name": "topic",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "what do you remember about {topic}",
+            "search Engram for {topic}",
+            "look in my memories for {topic}",
+            "recall from Engram {topic}",
+            "find my memories about {topic}",
+            "find memories about {topic}",
+            "search my memories for {topic}",
+            "look up in engram {topic}",
+            "look through my memories for {topic}",
+            "tell me what you remember about {topic}",
+            "find my notes about {topic}",
+            "look up my memories about {topic}",
+            "remember something about {topic}"
           ]
         },
         {
@@ -79,7 +181,50 @@
           "samples": []
         }
       ],
-      "types": []
+      "types": [
+        {
+          "name": "NEXUS_SERVER",
+          "values": [
+            {
+              "id": "pocketoracle",
+              "name": {
+                "value": "PocketOracle",
+                "synonyms": [
+                  "pocket oracle"
+                ]
+              }
+            },
+            {
+              "id": "darkmatter",
+              "name": {
+                "value": "DarkMatter",
+                "synonyms": [
+                  "dark matter"
+                ]
+              }
+            },
+            {
+              "id": "blackwall",
+              "name": {
+                "value": "Blackwall",
+                "synonyms": [
+                  "black wall",
+                  "blackwell"
+                ]
+              }
+            },
+            {
+              "id": "calisto",
+              "name": {
+                "value": "Calisto",
+                "synonyms": [
+                  "callisto"
+                ]
+              }
+            }
+          ]
+        }
+      ]
     }
   }
 }
