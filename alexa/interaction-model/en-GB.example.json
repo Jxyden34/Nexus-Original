@@ -52,7 +52,16 @@
             "what do you remember about {topic}",
             "search Engram for {topic}",
             "look in my memories for {topic}",
-            "recall from Engram {topic}"
+            "recall from Engram {topic}",
+            "find my memories about {topic}",
+            "find memories about {topic}",
+            "search my memories for {topic}",
+            "look up in engram {topic}",
+            "look through my memories for {topic}",
+            "tell me what you remember about {topic}",
+            "find my notes about {topic}",
+            "look up my memories about {topic}",
+            "remember something about {topic}"
           ]
         },
         {
