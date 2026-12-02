@@ -23,6 +23,39 @@
           ]
         },
         {
+          "name": "ServerStatusIntent",
+          "slots": [
+            {
+              "name": "server",
+              "type": "NEXUS_SERVER"
+            }
+          ],
+          "samples": [
+            "check server {server}",
+            "check {server}",
+            "how is {server} doing",
+            "how is {server}",
+            "is {server} online",
+            "give me the status of {server}",
+            "what is happening with {server}"
+          ]
+        },
+        {
+          "name": "RecallMemoryIntent",
+          "slots": [
+            {
+              "name": "topic",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "what do you remember about {topic}",
+            "search Engram for {topic}",
+            "look in my memories for {topic}",
+            "recall from Engram {topic}"
+          ]
+        },
+        {
           "name": "ClearHistoryIntent",
           "samples": [
             "clear conversation history",
@@ -79,7 +112,50 @@
           "samples": []
         }
       ],
-      "types": []
+      "types": [
+        {
+          "name": "NEXUS_SERVER",
+          "values": [
+            {
+              "id": "pocketoracle",
+              "name": {
+                "value": "PocketOracle",
+                "synonyms": [
+                  "pocket oracle"
+                ]
+              }
+            },
+            {
+              "id": "darkmatter",
+              "name": {
+                "value": "DarkMatter",
+                "synonyms": [
+                  "dark matter"
+                ]
+              }
+            },
+            {
+              "id": "blackwall",
+              "name": {
+                "value": "Blackwall",
+                "synonyms": [
+                  "black wall",
+                  "blackwell"
+                ]
+              }
+            },
+            {
+              "id": "calisto",
+              "name": {
+                "value": "Calisto",
+                "synonyms": [
+                  "callisto"
+                ]
+              }
+            }
+          ]
+        }
+      ]
     }
   }
 }
