@@ -34,6 +34,13 @@ MAX_SPEECH_LENGTH = int(os.environ.get("MAX_SPEECH_LENGTH", "3500"))
 NEXUS_JOBS_URL = os.environ.get("NEXUS_JOBS_URL", "").rstrip("/")
 NEXUS_JOB_TIMEOUT_SECONDS = 4.0
 JOB_ID_RE = re.compile(r"[0-9a-f]{32}\Z")
+HOST_SLOT_RE = re.compile(r"[A-Za-z][A-Za-z0-9 _-]{0,39}\Z")
+ENGRAM_URL = os.environ.get("ENGRAM_URL", "").rstrip("/")
+ENGRAM_TIMEOUT_SECONDS = min(4.0, max(0.5, float(os.environ.get("ENGRAM_TIMEOUT_SECONDS", "2.5"))))
+ENGRAM_ALLOWED_USER_IDS = frozenset(
+    s.strip() for s in os.environ.get("ENGRAM_ALLOWED_USER_IDS", "").split(",") if s.strip()
+)
+
 
 secrets_client = boto3.client("secretsmanager")
 table = boto3.resource("dynamodb").Table(DYNAMODB_TABLE)
@@ -256,16 +263,105 @@ def nexus_job_request(method, path, payload=None):
         raise RuntimeError("jobs_connection_failed") from None
 
 
-def remember_job(user_id, job_id):
+def normalise_host(value):
+    return re.sub(r"[^a-z0-9]", "", value.lower())
+
+
+def speak_single_host(result, target):
+    """Describe a host only after matching it to the trusted returned inventory."""
+    hosts = result.get("hosts") if isinstance(result, dict) else None
+    if not isinstance(hosts, list) or not 1 <= len(hosts) <= 8:
+        return "The server report was incomplete."
+    matches = []
+    for item in hosts:
+        if not isinstance(item, dict):
+            return "The server report was incomplete."
+        name, label = item.get("name"), item.get("label")
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", name):
+            return "The server report was incomplete."
+        if not isinstance(label, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}", label):
+            return "The server report was incomplete."
+        if item.get("reachability") not in ("online", "unavailable", "not_configured"):
+            return "The server report was incomplete."
+        if normalise_host(target) in (normalise_host(name), normalise_host(label)):
+            matches.append(item)
+    if not matches:
+        return "That server is not in your configured monitoring inventory."
+    if len(matches) != 1:
+        return "Several servers matched. Please use a more specific name."
+    host = matches[0]
+    label = host["label"]
+    if host["reachability"] == "not_configured":
+        return label + " is not configured for monitoring."
+    if host["reachability"] == "unavailable":
+        return label + " could not be checked. That does not mean it is offline."
+    parts = [label + " responded to monitoring."]
+    metrics = host.get("metrics")
+    if isinstance(metrics, dict):
+        for key, description in (("memory_percent", "Memory usage"), ("root_disk_percent", "Root disk usage")):
+            value = metrics.get(key)
+            if type(value) in (int, float) and 0 <= value <= 100:
+                parts.append(f"{description} is {value:g} percent.")
+        load = metrics.get("load_1min")
+        if type(load) in (int, float) and 0 <= load < 100000:
+            parts.append(f"One-minute load is {load:g}.")
+    checks = host.get("checks") or {}
+    if isinstance(checks, dict):
+        docker = checks.get("docker")
+        if isinstance(docker, dict) and docker.get("status") == "ok":
+            count = docker.get("running_count")
+            if type(count) is int and 0 <= count <= 10000:
+                parts.append(f"{count} Docker containers are running.")
+        gpus = checks.get("gpus")
+        if isinstance(gpus, dict) and gpus.get("status") == "ok" and isinstance(gpus.get("devices"), list):
+            parts.append(f"{len(gpus['devices'])} GPUs were reported.")
+        for key, description in (("ollama", "Ollama"), ("grafana", "Grafana"), ("k3s", "Kubernetes")):
+            check = checks.get(key)
+            if isinstance(check, dict):
+                if check.get("status") == "warning":
+                    parts.append(description + " reported a warning.")
+                elif check.get("status") == "unavailable":
+                    parts.append(description + " could not be checked.")
+                elif check.get("status") == "ok":
+                    parts.append(description + " responded.")
+        warnings = [key for key, value in checks.items()
+                    if isinstance(key, str) and isinstance(value, dict)
+                    and value.get("status") == "warning" and key not in ("ollama", "grafana", "k3s")]
+        if warnings:
+            parts.append(f"{len(warnings)} other monitoring checks reported warnings.")
+    return " ".join(parts)[:900]
+
+
+def handle_start_server_job(user_id, spoken_name):
+    if not isinstance(spoken_name, str) or not HOST_SLOT_RE.fullmatch(spoken_name.strip()):
+        return build_response("Say a configured server name, such as DarkMatter.")
+    target = spoken_name.strip()
+    try:
+        response = nexus_job_request("POST", "/v1/jobs", {"tool": "homelab.summary", "args": {}})
+        job_id = response.get("job_id", "")
+        if response.get("ok") is not True or not isinstance(job_id, str) or not JOB_ID_RE.fullmatch(job_id):
+            raise RuntimeError("invalid_job")
+        remember_job(user_id, job_id, target=target)
+        return build_response("I've started a monitoring check for " + target +
+                              ". Ask for the result of my last check.")
+    except Exception as error:
+        logger.warning("Server check unavailable: %s", type(error).__name__)
+        return build_response("I couldn't start that server check. Try again shortly.")
+
+
+def remember_job(user_id, job_id, target=None):
     if not JOB_ID_RE.fullmatch(job_id):
         raise RuntimeError("invalid_job_id")
     # Separate DynamoDB row, so existing conversation PutItem cannot erase job tracking.
-    table.put_item(Item={
+    item = {
         "userId": "nexus-job:" + user_id,
         "jobId": job_id,
         "ttl": int(time.time()) + 86400,
         "updatedAt": int(time.time()),
-    })
+    }
+    if target is not None:
+        item["target"] = target
+    table.put_item(Item=item)
 
 
 def latest_job_id(user_id):
@@ -275,6 +371,15 @@ def latest_job_id(user_id):
         return None
     job_id = item.get("jobId", "")
     return job_id if isinstance(job_id, str) and JOB_ID_RE.fullmatch(job_id) else None
+
+
+def latest_job_target(user_id):
+    result = table.get_item(Key={"userId": "nexus-job:" + user_id})
+    item = result.get("Item") or {}
+    if int(item.get("ttl", 0)) <= int(time.time()):
+        return None
+    target = item.get("target")
+    return target if isinstance(target, str) and HOST_SLOT_RE.fullmatch(target) else None
 
 
 def handle_start_health_job(user_id):
@@ -385,7 +490,8 @@ def handle_check_job(user_id):
             return build_response("I couldn't read the status of that check.")
         result = job.get("result") or {}
         if job.get("tool") == "homelab.summary":
-            return build_response(speak_homelab_summary(result))
+            target = latest_job_target(user_id)
+            return build_response(speak_single_host(result, target) if target else speak_homelab_summary(result))
         services = result.get("services") or []
         allowed_names = {
             "hermes-gateway.service": "Hermes gateway",
@@ -410,6 +516,9 @@ def handle_intent(event):
     name = intent.get("name", "")
     user_id = get_user_id(event)
 
+    if name == "ServerStatusIntent":
+        server = ((intent.get("slots") or {}).get("server") or {}).get("value", "")
+        return handle_start_server_job(user_id, server)
     if name == "StartHealthJobIntent":
         return handle_start_health_job(user_id)
     if name == "StartHomelabJobIntent":
