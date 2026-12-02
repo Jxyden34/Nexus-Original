@@ -120,6 +120,7 @@ These tests do not establish production readiness or verify remote hosts. Observ
 ## Documentation
 
 - [Setup and prerequisites](docs/SETUP.md)
+- [Alexa individual-server and Engram recall preview](docs/ENGRAM-ALEXA.md)
 - [Generic host configuration](docs/CONFIGURATION.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Alexa model](docs/ALEXA.md)
