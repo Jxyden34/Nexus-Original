@@ -158,19 +158,19 @@ with patch.object(lam.urllib.request,'urlopen',side_effect=urlopen):
     assert 'I heard:' in ask('SaveMemoryIntent',fact)
     assert not CREATED
     assert 'Cancelled' in ask('AMAZON.NoIntent')
-    assert 'not a current memory' in ask('AMAZON.YesIntent')
+    assert 'current memory waiting' in ask('AMAZON.YesIntent')
     assert not CREATED
     assert 'I heard:' in ask('SaveMemoryIntent',fact)
-    assert 'not a current memory' in ask('AMAZON.YesIntent',session_id='another-session')
+    assert 'current memory waiting' in ask('AMAZON.YesIntent',session_id='another-session')
     assert not CREATED
     assert 'I heard:' in ask('SaveMemoryIntent',fact)
     assert 'Saved that fact' in ask('AMAZON.YesIntent')
     assert len(CREATED)==1 and CREATED[0]['content']=='Jellyfin now runs on Blackwall'
-    assert 'not a current memory' in ask('AMAZON.YesIntent')
+    assert 'current memory waiting' in ask('AMAZON.YesIntent')
     assert len(CREATED)==1
     assert 'I heard:' in ask('SaveMemoryIntent',fact)
     DATA['nexus-pending-memory:same-user']['ttl']=1
-    assert 'not a current memory' in ask('AMAZON.YesIntent')
+    assert 'current memory waiting' in ask('AMAZON.YesIntent')
     assert len(CREATED)==1
     lam.ENGRAM_WRITE_ENABLED=False
     print('PASS optional confirmed Engram write, cancellation, replay prevention, expiry and user allowlist')
