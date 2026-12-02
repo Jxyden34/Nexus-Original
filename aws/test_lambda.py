@@ -129,6 +129,52 @@ with patch.object(lam.urllib.request,'urlopen',side_effect=urlopen):
     assert 'not configured' in ask('RecallMemoryIntent', {'topic':{'value':'deployment'}})
     lam.ENGRAM_URL=original_url
     print('PASS read-only scoped Engram context, user allowlist and disabled fallback')
+    # Natural server detail queries are routed to real queued monitoring jobs.
+    assert 'started a monitoring check for darkmatter' in ask('DarkMatterStatusIntent')
+    assert 'for darkmatter for gpus' in ask('GPUsFollowupIntent')
+    gpu_result=ask('CheckJobIntent')
+    assert '2 GPUs' in gpu_result and '1024 of 12288' in gpu_result, gpu_result
+    assert 'for darkmatter for ollama' in ask('DarkMatterOllamaIntent')
+    assert 'ollama is responding' in ask('CheckJobIntent').lower()
+    assert 'for blackwall for docker' in ask('BlackwallDockerIntent')
+    assert '5 running Docker containers' in ask('CheckJobIntent')
+    assert 'for calisto for kubernetes' in ask('CalistoKubernetesIntent')
+    assert '1 ready nodes out of 1' in ask('CheckJobIntent')
+    assert 'for calisto for grafana' in ask('CalistoGrafanaIntent')
+    assert 'grafana is responding' in ask('CheckJobIntent').lower()
+    assert 'for calisto for docker' in ask('DockerFollowupIntent')
+    assert 'not configured to report docker' in ask('CheckJobIntent')
+    DATA['nexus-job:same-user']['updatedAt']=1
+    assert 'Which server' in ask('GPUsFollowupIntent')
+    print('PASS new server details, recent-host follow-up and stale-host rejection')
+
+    # Engram write is independently disabled even with read access and a write key.
+    lam.ENGRAM_WRITE_ENABLED=False
+    fact={'fact':{'value':'Jellyfin now runs on Blackwall'}}
+    assert 'disabled' in ask('SaveMemoryIntent',fact)
+    assert not CREATED
+    lam.ENGRAM_WRITE_ENABLED=True
+    assert 'disabled' in ask('SaveMemoryIntent',fact,user_id='other-user')
+    assert 'I heard:' in ask('SaveMemoryIntent',fact)
+    assert not CREATED
+    assert 'Cancelled' in ask('AMAZON.NoIntent')
+    assert 'not a current memory' in ask('AMAZON.YesIntent')
+    assert not CREATED
+    assert 'I heard:' in ask('SaveMemoryIntent',fact)
+    assert 'not a current memory' in ask('AMAZON.YesIntent',session_id='another-session')
+    assert not CREATED
+    assert 'I heard:' in ask('SaveMemoryIntent',fact)
+    assert 'Saved that fact' in ask('AMAZON.YesIntent')
+    assert len(CREATED)==1 and CREATED[0]['content']=='Jellyfin now runs on Blackwall'
+    assert 'not a current memory' in ask('AMAZON.YesIntent')
+    assert len(CREATED)==1
+    assert 'I heard:' in ask('SaveMemoryIntent',fact)
+    DATA['nexus-pending-memory:same-user']['ttl']=1
+    assert 'not a current memory' in ask('AMAZON.YesIntent')
+    assert len(CREATED)==1
+    lam.ENGRAM_WRITE_ENABLED=False
+    print('PASS optional confirmed Engram write, cancellation, replay prevention, expiry and user allowlist')
+
     lam.NEXUS_JOBS_URL='http://insecure.example.test'
     assert "couldn&#x27;t start" in ask('StartHomelabJobIntent')
     print('PASS insecure job endpoint rejected')
@@ -151,5 +197,15 @@ for intent in fixed:
 samples=[s.lower() for i in interaction['intents'] for s in i.get('samples',[])]
 assert len(samples)==len(set(samples)), 'Duplicate utterances across Alexa intents'
 print('PASS fixed server utterances are distinct and require no slots')
+assert {'SaveMemoryIntent','AMAZON.YesIntent','AMAZON.NoIntent'} <= set(intents_by_name)
+assert len(intents_by_name['SaveMemoryIntent']['samples']) >= 5
+for name in ('GPUsFollowupIntent','DockerFollowupIntent','OllamaFollowupIntent',
+             'KubernetesFollowupIntent','GrafanaFollowupIntent','DarkMatterGPUIntent',
+             'DarkMatterOllamaIntent','BlackwallDockerIntent','CalistoKubernetesIntent',
+             'CalistoGrafanaIntent'):
+    assert name in intents_by_name
+    assert 'slots' not in intents_by_name[name]
+print('PASS Alexa confirmation and fixed component phrases defined')
 print('LAMBDA_V12_OK')
 print('NEXUS_V14_PREVIEW_OK')
+print('NEXUS_V15_PREVIEW_OK')
