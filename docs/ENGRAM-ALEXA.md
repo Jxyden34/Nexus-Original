@@ -11,6 +11,35 @@ This feature branch builds on a working Nexus v1.3 deployment. **Not yet verifie
 
 **No new SSH commands or targets**: the server request still submits only homelab.summary with empty arguments. The spoken name is compared to validated host names/labels returned by that authorised job. Arbitrary host names are not passed to Core.
 
+## Reliable spoken server checks
+
+The sample model now includes **four fixed, no-slot intents** alongside the
+generic ServerStatusIntent. Alexa can route common speech directly, avoiding
+misrecognition of custom server-name slots:
+
+| Spoken phrase | Fixed intent | Internal host ID |
+| --- | --- | --- |
+| "check dark matter" | DarkMatterStatusIntent | darkmatter |
+| "how is pocket oracle doing" | PocketOracleStatusIntent | pocketoracle |
+| "check black wall" | BlackwallStatusIntent | blackwall |
+| "check calisto" | CalistoStatusIntent | calisto |
+
+Each submits the **same existing** homelab.summary job; the internal ID
+is used solely to select the corresponding returned, allowlisted host.
+For any other configured host, use the generic slot intent. The fixed
+examples are a speech-recognition aid, not an enlargement of the monitoring
+allowlist. If Alexa responds "I didn't catch that", confirm the new
+interaction model was **saved and built for English (UK)** and use the
+Alexa model evaluator to check the selected intent before debugging Lambda.
+
+After a server check is submitted, ask "what is the result of my last check"
+to hear its metrics. Alexa doesn't receive an immediate report from a
+background job. Confirm the job can be retrieved before changing any
+PocketOracle services.
+
+The sample JSON uses the known-working UK invocation name **nexus assistant**.
+If you changed the invocation locally, preserve that working value.
+
 ## Alexa interaction model
 
 Back up the current interaction model. In Alexa Developer Console > Build > Interaction Model > JSON Editor, use the branch's alexa/interaction-model/en-GB.example.json, preserving your existing working invocation name if different. Save and Build Skill.
