@@ -834,6 +834,25 @@ def handle_intent(event):
     }
     if name in fixed_hosts:
         return handle_start_server_job(user_id, fixed_hosts[name])
+    detail_intents = {
+        "GPUsFollowupIntent": "gpus",
+        "DockerFollowupIntent": "docker",
+        "OllamaFollowupIntent": "ollama",
+        "KubernetesFollowupIntent": "kubernetes",
+        "GrafanaFollowupIntent": "grafana",
+    }
+    if name in detail_intents:
+        return handle_start_detail_job(user_id, detail_intents[name])
+    targeted_detail_intents = {
+        "DarkMatterGPUIntent": ("darkmatter", "gpus"),
+        "DarkMatterOllamaIntent": ("darkmatter", "ollama"),
+        "BlackwallDockerIntent": ("blackwall", "docker"),
+        "CalistoKubernetesIntent": ("calisto", "kubernetes"),
+        "CalistoGrafanaIntent": ("calisto", "grafana"),
+    }
+    if name in targeted_detail_intents:
+        target, detail = targeted_detail_intents[name]
+        return handle_start_server_job(user_id, target, focus=detail)
     if name == "ServerStatusIntent":
         slot = ((intent.get("slots") or {}).get("server") or {})
         server = slot.get("value", "")
