@@ -128,7 +128,7 @@ with patch.object(lam.urllib.request,'urlopen',side_effect=urlopen):
     assert 'monitoring check for darkmatter' in ask('ServerStatusIntent',{'server':resolved})
     print('PASS fixed no-slot server intents and Alexa slot value resolution')
     assert 'Conversational reply' in ask('RecallMemoryIntent', {'topic':{'value':'approved release flow'}})
-    assert 'Project uses approved release flow' not in json.dumps(DATA)
+    assert 'Project uses approved release flow' not in json.dumps(DATA, default=str)
     assert 'not enabled for this Alexa account' in ask('RecallMemoryIntent', {'topic':{'value':'secrets'}}, user_id='other-user')
     original_url=lam.ENGRAM_URL
     lam.ENGRAM_URL=''
