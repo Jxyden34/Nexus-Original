@@ -814,6 +814,13 @@ def handle_intent(event):
     name = intent.get("name", "")
     user_id = get_user_id(event)
 
+    if name == "SaveMemoryIntent":
+        fact = ((intent.get("slots") or {}).get("fact") or {}).get("value", "")
+        return handle_stage_memory(event, fact)
+    if name == "AMAZON.YesIntent":
+        return handle_memory_confirmation(event, confirmed=True)
+    if name == "AMAZON.NoIntent":
+        return handle_memory_confirmation(event, confirmed=False)
     if name == "RecallMemoryIntent":
         topic = ((intent.get("slots") or {}).get("topic") or {}).get("value", "")
         return handle_recall_memory(user_id, topic)
