@@ -81,6 +81,21 @@ with patch.object(lam.urllib.request,'urlopen',side_effect=urlopen):
     )
     assert 'Say a configured server name' in ask('ServerStatusIntent', {'server':{'value':'--invalid'}})
     print('PASS individual host monitoring reuses full inventory and rejects unknown host names')
+    for intent, expected in (
+        ('DarkMatterStatusIntent','darkmatter'),
+        ('PocketOracleStatusIntent','pocketoracle'),
+        ('BlackwallStatusIntent','blackwall'),
+        ('CalistoStatusIntent','calisto'),
+    ):
+        assert 'started a monitoring check for '+expected in ask(intent), intent
+        assert DATA['nexus-job:same-user']['target'] == expected
+    # Resolved custom slot values use canonical allowlisted names rather than
+    # whatever alternative spelling Alexa heard.
+    resolved={'value':'dark matter','resolutions':{'resolutionsPerAuthority':[
+        {'status':{'code':'ER_SUCCESS_MATCH'},'values':[{'value':{'id':'darkmatter'}}]}
+    ]}}
+    assert 'monitoring check for darkmatter' in ask('ServerStatusIntent',{'server':resolved})
+    print('PASS fixed no-slot server intents and Alexa slot value resolution')
     assert 'Conversational reply' in ask('RecallMemoryIntent', {'topic':{'value':'approved release flow'}})
     assert 'Project uses approved release flow' not in json.dumps(DATA)
     assert 'not enabled for this Alexa account' in ask('RecallMemoryIntent', {'topic':{'value':'secrets'}}, user_id='other-user')
@@ -99,5 +114,17 @@ recall=next(item for item in interaction['intents'] if item['name']=='RecallMemo
 assert {'what do you remember about {topic}', 'search my memories for {topic}',
         'find my memories about {topic}', 'look up in engram {topic}'} <= set(recall['samples'])
 print('PASS en-GB memory intent has alternative carrier phrases')
+fixed={
+    'DarkMatterStatusIntent','PocketOracleStatusIntent',
+    'BlackwallStatusIntent','CalistoStatusIntent',
+}
+intents_by_name={intent['name']:intent for intent in interaction['intents']}
+assert fixed <= set(intents_by_name)
+for intent in fixed:
+    assert 'slots' not in intents_by_name[intent]
+    assert len(intents_by_name[intent]['samples']) >= 7
+samples=[s.lower() for i in interaction['intents'] for s in i.get('samples',[])]
+assert len(samples)==len(set(samples)), 'Duplicate utterances across Alexa intents'
+print('PASS fixed server utterances are distinct and require no slots')
 print('LAMBDA_V12_OK')
 print('NEXUS_V14_PREVIEW_OK')
