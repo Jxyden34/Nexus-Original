@@ -128,3 +128,7 @@ Use [scripts/backup-nexus.sh](../scripts/backup-nexus.sh) to create a GPG-encryp
 Each stage contains rollback instructions. Nexus v1.3 does not change Alexa, Hermes or Edge services, but a Lambda code rollback is a separate AWS operation.
 
 AWS Secrets Manager, DynamoDB, Lambda, CloudWatch and Cloudflare can incur charges. Set budgets, monitor usage and consider the privacy implications of transmitting voice requests through cloud providers.
+
+## Optional Alexa server/Engram recall preview
+
+After v1.3 has passed real monitoring tests, consult [the Alexa/Engram integration guide](ENGRAM-ALEXA.md) for the separate Lambda and skill model update, project-scoped memory permissions, tests, and rollback. This experimental feature does not modify the Pi's Nexus services.
